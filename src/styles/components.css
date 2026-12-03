@@ -123,6 +123,93 @@ input::placeholder {
     color: #94a3b8;
 }
 
+/* ─── Flatpickr: protege mês/ano das regras globais de input e select ─── */
+.flatpickr-calendar .flatpickr-months {
+    align-items: center;
+    padding: 4px 4px 2px;
+}
+
+.flatpickr-calendar .flatpickr-month {
+    height: 38px !important;
+    overflow: visible !important;
+}
+
+.flatpickr-calendar .flatpickr-current-month {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 !important;
+    height: 38px !important;
+    line-height: 1 !important;
+    font-size: 0.95rem !important;
+    width: 78% !important;
+    left: 11% !important;
+}
+
+.flatpickr-calendar select.flatpickr-monthDropdown-months {
+    width: auto !important;
+    min-height: 0 !important;
+    height: 30px !important;
+    padding: 2px 6px !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    font-size: 0.95rem !important;
+    font-weight: 700 !important;
+    color: var(--ink) !important;
+    line-height: 1.2 !important;
+}
+
+.flatpickr-calendar select.flatpickr-monthDropdown-months:hover,
+.flatpickr-calendar select.flatpickr-monthDropdown-months:focus {
+    background: var(--surface-2) !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.flatpickr-calendar .numInputWrapper {
+    width: 68px !important;
+    height: 30px !important;
+    display: inline-flex !important;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.flatpickr-calendar input.numInput.cur-year {
+    width: 100% !important;
+    min-height: 0 !important;
+    height: 30px !important;
+    padding: 2px 18px 2px 6px !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    font-size: 0.95rem !important;
+    font-weight: 700 !important;
+    color: var(--ink) !important;
+    line-height: 1.2 !important;
+}
+
+.flatpickr-calendar input.numInput.cur-year:hover,
+.flatpickr-calendar input.numInput.cur-year:focus {
+    background: var(--surface-2) !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.flatpickr-calendar .flatpickr-prev-month,
+.flatpickr-calendar .flatpickr-next-month {
+    height: 38px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 10px !important;
+}
+
 /* ─── Botões ─── */
 .btn {
     display: inline-flex;
