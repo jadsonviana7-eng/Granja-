@@ -33,6 +33,10 @@ import {
     mudarPeriodoColeta,
     openProductionModal,
     closeProductionModal,
+    openEggDiscardModal,
+    closeEggDiscardModal,
+    updateDiscardEggStockInfo,
+    handleEggDiscard,
     handleProduction,
     handleModalProduction,
     openColetaEditModal,
@@ -87,6 +91,9 @@ import {
     deleteItem,
     openEditModal,
     closeEditModal,
+    updateEditSaleItemField,
+    removeProductFromEditSale,
+    addProductToEditSale,
     togglePaymentDateField,
     calcEditTotal,
     handleEdit,
@@ -172,6 +179,7 @@ function bindForms() {
     document.getElementById("saleForm")?.addEventListener("submit", handleSale);
     document.getElementById("productionForm")?.addEventListener("submit", handleProduction);
     document.getElementById("modalProductionForm")?.addEventListener("submit", handleModalProduction);
+    document.getElementById("eggDiscardForm")?.addEventListener("submit", handleEggDiscard);
     document.getElementById("expenseForm")?.addEventListener("submit", handleExpense);
     document.getElementById("plantelForm")?.addEventListener("submit", saveGalinhas);
     document.getElementById("insumoForm")?.addEventListener("submit", handleInsumo);
@@ -221,6 +229,9 @@ Object.assign(window, {
     closeExpenseModal,
     openProductionModal,
     closeProductionModal,
+    openEggDiscardModal,
+    closeEggDiscardModal,
+    updateDiscardEggStockInfo,
     handleModalProduction,
     openColetaEditModal,
     closeColetaEditModal,
@@ -265,6 +276,9 @@ Object.assign(window, {
     toggleExpenseInstallments,
     openEditModal,
     closeEditModal,
+    updateEditSaleItemField,
+    removeProductFromEditSale,
+    addProductToEditSale,
     calcEditTotal,
     togglePaymentDateField,
     deleteCurrentItem,

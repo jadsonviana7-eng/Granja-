@@ -13,6 +13,7 @@ import {
     isRacao,
     getPhaseLabel,
     getProductUnit,
+    parseSaleItemsMetadata,
     encodeSaleItemsMetadata,
     getValueFromMask,
     getTodayISO,
@@ -92,14 +93,21 @@ export function renderExtract() {
     if (count) count.textContent = `${filtrado.length} registros`;
 
     extractElement.innerHTML = filtrado.map(h => {
+        const parsedMeta = parseSaleItemsMetadata(h.descricao);
+        const itensLista = (Array.isArray(h.itens) && h.itens.length > 0) ? h.itens : parsedMeta.itens;
+        const isMultiItems = Array.isArray(itensLista) && itensLista.length > 1;
+        const descLimpa = parsedMeta.obsLimpa;
+
         const qtd = Number(h.qtd ?? h.quantidade) || 0;
         const valorTotal = Number(h.valor) || 0;
         const valorUnitario = Number(h.valorUnitario) || (qtd > 0 ? valorTotal / qtd : 0);
         const corLinha = h.tipo === "VENDA" ? "var(--green)" : "var(--red)";
-        const tituloTopo = h.tipo === "VENDA" ? (h.cliente || "Consumidor Geral") : (h.insumo || h.descricao || "Despesa");
-        const nomeSubtitulo = h.tipo === "VENDA" ? (h.produto || "Produto não informado") : (h.insumo ? h.descricao : h.categoria || "Geral");
+        const tituloTopo = h.tipo === "VENDA" ? (h.cliente || "Consumidor Geral") : (h.insumo || descLimpa || "Despesa");
+        const nomeSubtitulo = h.tipo === "VENDA"
+            ? (isMultiItems ? itensLista.map(it => `${formatNumber(it.qtd)}× ${it.nome}`).join(" · ") : (h.produto || "Produto não informado"))
+            : (h.insumo ? descLimpa : h.categoria || "Geral");
         const unidade = h.unidade ? ` ${h.unidade}` : "";
-        const obsText = (h.descricao && h.descricao !== tituloTopo && h.descricao !== nomeSubtitulo) ? h.descricao : "";
+        const obsText = (descLimpa && descLimpa !== tituloTopo && descLimpa !== nomeSubtitulo) ? descLimpa : "";
 
         const statusAtual = String(h.status || "pago").toLowerCase();
         const dataPagamentoHtml = (statusAtual === "pago" && h.dataPagamento)
@@ -113,9 +121,8 @@ export function renderExtract() {
             ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>`
             : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="7" x2="7" y2="17"></line><polyline points="17 17 7 17 7 7"></polyline></svg>`;
 
-        const isMultiItems = Array.isArray(h.itens) && h.itens.length > 1;
         const unitDisplay = isMultiItems
-            ? `<span class="badge blue" style="font-size:0.62rem; min-height:18px; padding:0 6px;">${h.itens.length} produtos</span>`
+            ? `<span class="badge blue" style="font-size:0.62rem; min-height:18px; padding:0 6px; width:fit-content;">${itensLista.length} produtos</span>`
             : `<span><strong>Qtd:</strong> ${formatNumber(qtd)}${unidade}</span>
                <span><strong>Un:</strong> ${money(valorUnitario)}</span>`;
 
@@ -673,6 +680,109 @@ export async function deleteItem(collection, id) {
     toast("Item excluído e estoque atualizado.");
 }
 
+let editSaleItems = [];
+let editSaleOriginalItems = [];
+
+function parseCurrencyString(val) {
+    if (typeof val === "number") return val;
+    const raw = String(val || "").trim();
+    if (!raw) return 0;
+    const cleaned = raw.replace(/[^\d,.-]/g, "");
+    if (cleaned.includes(",")) {
+        return parseFloat(cleaned.replace(/\./g, "").replace(",", ".")) || 0;
+    }
+    return parseFloat(cleaned) || 0;
+}
+
+export function renderEditSaleItems() {
+    const list = document.getElementById("editSaleItemsList");
+    const countEl = document.getElementById("editSaleItemsCount");
+    if (!list) return;
+
+    if (countEl) {
+        countEl.textContent = `${editSaleItems.length} ${editSaleItems.length === 1 ? "produto" : "produtos"}`;
+    }
+
+    if (editSaleItems.length === 0) {
+        list.innerHTML = `<div style="text-align:center; font-size:0.8rem; color:var(--muted); padding:10px;">Nenhum produto na venda. Adicione abaixo.</div>`;
+        return;
+    }
+
+    list.innerHTML = editSaleItems.map((it, idx) => {
+        const sub = (Number(it.qtd) || 0) * (Number(it.valorUnitario) || 0);
+        return `
+            <div class="edit-sale-item-row">
+                <div class="edit-sale-item-top">
+                    <div class="edit-sale-item-title">
+                        <span>${esc(it.nome)}</span>
+                        <span class="badge blue" style="font-size:0.62rem; min-height:18px; padding:0 6px;">${esc(it.unidade || "un")}</span>
+                    </div>
+                    <button type="button" class="sale-cart-remove" onclick="removeProductFromEditSale(${idx})" title="Remover produto">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="edit-sale-item-controls">
+                    <div class="mini-field">
+                        <label>Qtd (${esc(it.unidade || "un")})</label>
+                        <input type="number" step="1" min="0" value="${it.qtd}" oninput="updateEditSaleItemField(${idx}, 'qtd', this.value)">
+                    </div>
+                    <div class="mini-field">
+                        <label>V. Unitário (R$)</label>
+                        <input type="text" inputmode="decimal" value="${money(it.valorUnitario)}" onchange="updateEditSaleItemField(${idx}, 'valorUnitario', this.value)">
+                    </div>
+                    <div class="edit-sale-item-sub" id="editSaleItemSub_${idx}">${money(sub)}</div>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+export function updateEditSaleItemField(index, field, value) {
+    const it = editSaleItems[index];
+    if (!it) return;
+    if (field === "qtd") {
+        it.qtd = Math.max(0, parseFloat(value) || 0);
+    } else if (field === "valorUnitario") {
+        it.valorUnitario = Math.max(0, parseCurrencyString(value));
+    }
+    const subEl = document.getElementById(`editSaleItemSub_${index}`);
+    if (subEl) subEl.textContent = money((Number(it.qtd) || 0) * (Number(it.valorUnitario) || 0));
+    calcEditTotal();
+}
+
+export function removeProductFromEditSale(index) {
+    if (index < 0 || index >= editSaleItems.length) return;
+    editSaleItems.splice(index, 1);
+    renderEditSaleItems();
+    calcEditTotal();
+}
+
+export function addProductToEditSale() {
+    const sel = document.getElementById("editAddProductSelect");
+    const prodId = sel?.value;
+    if (!prodId) return toast("Selecione um produto para adicionar!");
+
+    const prod = state.db.produtos.find(p => String(p.id) === String(prodId));
+    if (!prod) return;
+
+    const existing = editSaleItems.find(it => String(it.produtoId) === String(prod.id));
+    if (existing) {
+        existing.qtd = (Number(existing.qtd) || 0) + 1;
+    } else {
+        editSaleItems.push({
+            produtoId: prod.id,
+            nome: prod.nome,
+            qtd: 1,
+            valorUnitario: Number(prod.preco) || 0,
+            unidade: getProductUnit(prod)
+        });
+    }
+
+    if (sel) sel.value = "";
+    renderEditSaleItems();
+    calcEditTotal();
+}
+
 export function openEditModal(id) {
     if (!isCurrentUserAdmin()) {
         const item = state.db.historico.find(h => h.id === id);
@@ -684,32 +794,87 @@ export function openEditModal(id) {
     const item = state.db.historico.find(h => h.id === id);
     if (!item) return;
 
+    const isVenda = item.tipo === "VENDA";
+    const parsedMeta = parseSaleItemsMetadata(item.descricao);
+    const descLimpa = parsedMeta.obsLimpa;
+
     document.getElementById("editId").value = item.id;
     document.getElementById("editDate").value = dateToISO(item.data);
-    document.getElementById("editCliente").value = item.cliente || item.descricao || item.insumo || "";
+    document.getElementById("editCliente").value = item.cliente || descLimpa || item.insumo || "";
     document.getElementById("editQty").value = item.qtd ?? item.quantidade ?? 0;
     document.getElementById("editUnit").value = money(item.valorUnitario || 0);
     document.getElementById("editDisc").value = money(item.desconto || 0);
     document.getElementById("editTotal").value = money(item.valor || 0);
     document.getElementById("editStatus").value = item.status || "pago";
-    document.getElementById("editObs").value = item.descricao || "";
+    document.getElementById("editObs").value = descLimpa || "";
     document.getElementById("editPaymentDate").value = item.dataPagamento || "";
 
-    const obsLower = String(item.descricao || "").toLowerCase();
+    const productsSection = document.getElementById("editSaleProductsSection");
+    const singleQtyUnitRow = document.getElementById("editSingleQtyUnitRow");
+    const addProdSel = document.getElementById("editAddProductSelect");
+
+    if (isVenda) {
+        const resolvedItems = (Array.isArray(item.itens) && item.itens.length > 0)
+            ? item.itens
+            : parsedMeta.itens;
+
+        if (Array.isArray(resolvedItems) && resolvedItems.length > 0) {
+            editSaleItems = resolvedItems.map(it => {
+                const pCad = state.db.produtos.find(p => String(p.id) === String(it.produtoId) || p.nome === it.nome);
+                return {
+                    produtoId: it.produtoId ?? pCad?.id ?? null,
+                    nome: it.nome || pCad?.nome || "Produto",
+                    qtd: Number(it.qtd) || 0,
+                    valorUnitario: Number(it.valorUnitario) || 0,
+                    unidade: it.unidade || (pCad ? getProductUnit(pCad) : "un")
+                };
+            });
+        } else {
+            const pCad = state.db.produtos.find(p => String(p.id) === String(item.produto_id) || p.nome === item.produto);
+            const qtdSingle = Number(item.qtd ?? item.quantidade) || 1;
+            const vuSingle = Number(item.valorUnitario) || (qtdSingle > 0 ? (Number(item.valor) || 0) / qtdSingle : 0);
+            editSaleItems = [{
+                produtoId: item.produto_id ?? pCad?.id ?? null,
+                nome: item.produto || pCad?.nome || "Produto",
+                qtd: qtdSingle,
+                valorUnitario: vuSingle,
+                unidade: item.unidade || (pCad ? getProductUnit(pCad) : "un")
+            }];
+        }
+        editSaleOriginalItems = editSaleItems.map(it => ({ ...it }));
+
+        if (addProdSel) {
+            addProdSel.innerHTML = '<option value="">+ Adicionar outro produto...</option>' +
+                (state.db.produtos || []).map(p => `<option value="${p.id}">${esc(p.nome)} (${money(p.preco)})</option>`).join("");
+        }
+        if (productsSection) productsSection.style.display = "block";
+        if (singleQtyUnitRow) singleQtyUnitRow.style.display = "none";
+        renderEditSaleItems();
+        calcEditTotal();
+    } else {
+        editSaleItems = [];
+        editSaleOriginalItems = [];
+        if (productsSection) productsSection.style.display = "none";
+        if (singleQtyUnitRow) singleQtyUnitRow.style.display = "grid";
+    }
+
+    const obsLower = String(descLimpa || "").toLowerCase();
     const editPixEl = document.getElementById("editPayPix");
     const editCashEl = document.getElementById("editPayCash");
-    if (editPixEl) editPixEl.checked = item.tipo === "VENDA" && obsLower.includes("pix");
-    if (editCashEl) editCashEl.checked = item.tipo === "VENDA" && obsLower.includes("dinheiro");
+    if (editPixEl) editPixEl.checked = isVenda && obsLower.includes("pix");
+    if (editCashEl) editCashEl.checked = isVenda && obsLower.includes("dinheiro");
 
     const btnReceipt = document.getElementById("btnEditModalReceipt");
     if (btnReceipt) {
-        btnReceipt.style.display = item.tipo === "VENDA" ? "inline-flex" : "none";
+        btnReceipt.style.display = isVenda ? "inline-flex" : "none";
     }
     togglePaymentDateField(false);
     document.getElementById("editModal").style.display = "flex";
 }
 
 export function closeEditModal() {
+    editSaleItems = [];
+    editSaleOriginalItems = [];
     document.getElementById("editModal").style.display = "none";
 }
 
@@ -754,17 +919,23 @@ export function togglePaymentDateField(autoFillObs = false) {
 }
 
 export function calcEditTotal() {
+    const d = getValueFromMask("editDisc");
+    if (editSaleItems.length > 0) {
+        const subtotal = editSaleItems.reduce((acc, it) => acc + ((Number(it.qtd) || 0) * (Number(it.valorUnitario) || 0)), 0);
+        document.getElementById("editTotal").value = money(Math.max(0, subtotal - d));
+        return;
+    }
     const q = parseFloat(document.getElementById("editQty").value) || 0;
     const u = getValueFromMask("editUnit");
-    const d = getValueFromMask("editDisc");
     document.getElementById("editTotal").value = money(Math.max(0, (q * u) - d));
 }
 
 export async function handleEdit(e) {
     e.preventDefault();
     if (!isCurrentUserAdmin()) return toast("Acesso restrito: apenas administradores podem editar lançamentos.");
+    const { db } = state;
     const id = parseFloat(document.getElementById("editId").value);
-    const item = state.db.historico.find(h => h.id === id);
+    const item = db.historico.find(h => h.id === id);
     if (!item) return;
 
     const today = getTodayISO();
@@ -778,18 +949,68 @@ export async function handleEdit(e) {
 
     item.dataPagamento = newPaymentDate;
     item.data = document.getElementById("editDate").value;
-    item.qtd = parseFloat(document.getElementById("editQty").value) || 0;
-    item.valorUnitario = getValueFromMask("editUnit");
     item.desconto = getValueFromMask("editDisc");
-    item.valor = getValueFromMask("editTotal");
     item.status = newStatus;
-    item.descricao = document.getElementById("editObs").value;
+    item.descricao = (document.getElementById("editObs").value || "").trim();
 
-    if (item.tipo === "VENDA") item.cliente = document.getElementById("editCliente").value;
-    if (item.tipo === "SAIDA" && !item.insumo) item.descricao = document.getElementById("editCliente").value;
+    if (item.tipo === "VENDA") {
+        const validItems = editSaleItems.filter(it => (Number(it.qtd) || 0) > 0);
+        if (validItems.length === 0) {
+            return toast("Adicione pelo menos um produto com quantidade maior que zero!");
+        }
+
+        // Reconcilia diferença de estoque (ovos e insumos) entre itens antigos e novos
+        const touchedInsumos = new Map();
+        const applyStockDelta = (itemsArr, direction) => {
+            // direction: +1 devolve ao estoque, -1 desconta do estoque
+            itemsArr.forEach(it => {
+                const prod = db.produtos.find(p => String(p.id) === String(it.produtoId) || p.nome === it.nome);
+                const q = Number(it.qtd) || 0;
+                if (!prod || q <= 0) return;
+                if (prod.tipoOvo && db.estoque[prod.tipoOvo] !== undefined) {
+                    db.estoque[prod.tipoOvo] += direction * ((Number(prod.ovosPorItem) || 0) * q);
+                }
+                (prod.composicao || []).forEach(comp => {
+                    const ins = db.insumos.find(i => String(i.id) === String(comp.insumoId));
+                    if (ins) {
+                        ins.qtd = Math.max(0, (Number(ins.qtd) || 0) + direction * ((Number(comp.qtdNecessaria) || 0) * q));
+                        touchedInsumos.set(ins.id, ins);
+                    }
+                });
+            });
+        };
+        applyStockDelta(editSaleOriginalItems, +1);
+        applyStockDelta(validItems, -1);
+        if (supabaseClient && touchedInsumos.size > 0) {
+            touchedInsumos.forEach(ins => {
+                supabaseClient.from('insumos').update({ qtd: ins.qtd }).eq('id', ins.id);
+            });
+        }
+
+        const isMulti = validItems.length > 1;
+        const firstIt = validItems[0];
+        const subtotalBruto = validItems.reduce((acc, it) => acc + (it.qtd * it.valorUnitario), 0);
+        const totalQtd = validItems.reduce((acc, it) => acc + it.qtd, 0);
+
+        item.cliente = document.getElementById("editCliente").value;
+        item.produto_id = firstIt.produtoId ?? item.produto_id;
+        item.produto = isMulti
+            ? validItems.map(it => `${it.qtd}x ${it.nome}`).join(" + ")
+            : firstIt.nome;
+        item.unidade = isMulti ? "itens" : (firstIt.unidade || "un");
+        item.itens = isMulti ? validItems : null;
+        item.qtd = totalQtd;
+        item.valorUnitario = isMulti ? (totalQtd > 0 ? subtotalBruto / totalQtd : 0) : firstIt.valorUnitario;
+        item.valor = Math.max(0, subtotalBruto - item.desconto);
+    } else {
+        item.qtd = parseFloat(document.getElementById("editQty").value) || 0;
+        item.valorUnitario = getValueFromMask("editUnit");
+        item.valor = getValueFromMask("editTotal");
+        if (item.tipo === "SAIDA" && !item.insumo) item.descricao = document.getElementById("editCliente").value;
+    }
 
     if (supabaseClient) {
-        await supabaseClient.from('transacoes').update({
+        const updatePayload = {
             data_transacao: item.data,
             quantidade: item.qtd,
             valor_unitario: item.valorUnitario,
@@ -798,7 +1019,11 @@ export async function handleEdit(e) {
             status: item.status,
             descricao: encodeSaleItemsMetadata(item.descricao, item.itens),
             data_pagamento: item.dataPagamento || null
-        }).eq('id', id);
+        };
+        if (item.tipo === "VENDA" && item.produto_id) {
+            updatePayload.produto_id = item.produto_id;
+        }
+        await supabaseClient.from('transacoes').update(updatePayload).eq('id', id);
     }
 
     save();

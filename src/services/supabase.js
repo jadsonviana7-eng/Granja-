@@ -202,7 +202,7 @@ export async function loadFromSupabase() {
             });
         });
 
-        // Coletas de produção
+        // Coletas de produção (e descartes de estoque)
         if (!resColetas.error && resColetas.data) {
             db.coletas = resColetas.data.map(c => {
                 let tipo = c.tipo_ovo;
@@ -210,13 +210,19 @@ export async function loadFromSupabase() {
                     const match = c.observacoes.match(/Tipo:\s*([A-Za-zÀ-ÿ]+)/);
                     if (match) tipo = match[1];
                 }
+                const bons = Number(c.quantidade_ovos_bons) || 0;
+                const quebrados = Number(c.quantidade_ovos_quebrados) || 0;
+                const obs = String(c.observacoes || "");
+                const isDescarte = bons < 0 || obs.startsWith("DESCARTE:");
                 return normalizeColeta({
                     id: c.id,
                     data: c.data_coleta,
                     tipo: tipo || 'Grande',
-                    bruto: (c.quantidade_ovos_bons || 0) + (c.quantidade_ovos_quebrados || 0),
-                    perda: c.quantidade_ovos_quebrados || 0,
-                    liquido: c.quantidade_ovos_bons || 0
+                    bruto: isDescarte ? 0 : (bons + quebrados),
+                    perda: quebrados,
+                    liquido: bons,
+                    observacoes: obs,
+                    isDescarte
                 });
             });
         }
@@ -242,6 +248,9 @@ export async function loadFromSupabase() {
                     }
                 }
             }
+        });
+        Object.keys(db.estoque).forEach(k => {
+            if (db.estoque[k] < 0) db.estoque[k] = 0;
         });
 
         localStorage.setItem(STORE_KEY, JSON.stringify(db));

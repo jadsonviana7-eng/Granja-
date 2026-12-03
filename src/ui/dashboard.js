@@ -130,7 +130,9 @@ export function renderDashboard() {
     const diasDoMesAtual = generateMonthDaysISO(periodoInicio, periodoFim);
 
     const dadosProducao = diasDoMesAtual.map(dia => {
-        return db.coletas.filter(c => dateToISO(c.data) === dia).reduce((acc, c) => acc + c.liquido, 0);
+        return db.coletas
+            .filter(c => dateToISO(c.data) === dia && !c.isDescarte && (Number(c.liquido) || 0) > 0)
+            .reduce((acc, c) => acc + c.liquido, 0);
     });
     const maxProducao = Math.max(...dadosProducao, 0);
 

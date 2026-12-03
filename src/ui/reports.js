@@ -2,7 +2,7 @@ import { NOMES_MESES, COMPANY_STORE_KEY, DEFAULT_EMPRESA } from '../config/const
 import { state, save, normalizeEmpresa, isCurrentUserAdmin } from '../state/store.js';
 import { supabaseClient, dbSalvarDadosEmpresa } from '../services/supabase.js';
 import { registrarLog } from '../services/logger.js';
-import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj, isEggProduct, getProductSegment, getProductUnit } from '../utils/formatters.js';
+import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj, isEggProduct, getProductSegment, getProductUnit, parseSaleItemsMetadata } from '../utils/formatters.js';
 import { toast } from '../utils/icons.js';
 
 let currentReceiptSaleId = null;
@@ -569,9 +569,12 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
         c => String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
-    const hasMultiItems = Array.isArray(sale.itens) && sale.itens.length > 0;
+    const parsedSaleMeta = parseSaleItemsMetadata(sale.descricao);
+    const saleObsLimpa = parsedSaleMeta.obsLimpa;
+    const resolvedItems = (Array.isArray(sale.itens) && sale.itens.length > 0) ? sale.itens : parsedSaleMeta.itens;
+    const hasMultiItems = Array.isArray(resolvedItems) && resolvedItems.length > 0;
     const itensTabela = hasMultiItems
-        ? sale.itens.map(it => {
+        ? resolvedItems.map(it => {
             const pCad = (db.produtos || []).find(
                 p => (it.produtoId && String(p.id) === String(it.produtoId)) ||
                      String(p.nome || "").trim().toLowerCase() === String(it.nome || "").trim().toLowerCase()
@@ -712,10 +715,10 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                         <span>Data da Quitação:</span>
                         <strong>${esc(dataPagBR)}</strong>
                     </div>` : ""}
-                    ${sale.descricao ? `
+                    ${saleObsLimpa ? `
                     <div class="inv-pay-line">
                         <span>Forma / Obs:</span>
-                        <strong>${esc(sale.descricao)}</strong>
+                        <strong>${esc(saleObsLimpa)}</strong>
                     </div>` : ""}
                 </div>
             </div>
@@ -2543,6 +2546,7 @@ export function showProductionReport() {
         .filter(c => {
             const iso = dateToISO(c.data);
             if (!iso) return false;
+            if (c.isDescarte || (Number(c.liquido) || 0) < 0) return false;
             const [ano, mes] = iso.split("-").map(Number);
             return ano === anoFiltro && mes === (mesFiltro + 1);
         })

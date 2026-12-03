@@ -755,7 +755,10 @@ canvas {
     justify-content: space-between;
     align-items: center;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     gap: 12px;
+    box-sizing: border-box;
 }
 
 .extract-left-wrap {
@@ -786,7 +789,10 @@ canvas {
     gap: 4px;
     text-align: left;
     min-width: 0;
+    max-width: 100%;
     flex: 1;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .item-right {
@@ -1226,9 +1232,15 @@ canvas {
     display: block;
 }
 
+.cadastro-content {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+}
+
 @media (max-width: 820px) {
     .cadastro-layout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     .cadastro-sidebar {
         display: none;
@@ -1418,6 +1430,88 @@ canvas {
     border-color: var(--red);
 }
 
+.edit-sale-products-box {
+    margin-top: 4px;
+}
+
+.edit-sale-item-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 10px;
+}
+
+.edit-sale-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.edit-sale-item-title {
+    font-size: 0.86rem;
+    font-weight: 800;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.edit-sale-item-controls {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: end;
+}
+
+.edit-sale-item-controls .mini-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.edit-sale-item-controls .mini-field label {
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 0;
+    text-transform: uppercase;
+}
+
+.edit-sale-item-controls .mini-field input {
+    min-height: 36px;
+    padding: 6px 8px;
+    font-size: 0.84rem;
+}
+
+.edit-sale-item-sub {
+    font-size: 0.84rem;
+    font-weight: 800;
+    color: var(--green);
+    padding-bottom: 8px;
+    white-space: nowrap;
+}
+
+.edit-add-prod-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--line);
+}
+
+.edit-add-prod-row select {
+    flex: 1;
+    min-height: 40px;
+    padding: 6px 10px;
+    font-size: 0.84rem;
+}
+
 /* ─── Checkboxes de Forma de Pagamento (Pix / Dinheiro) ─── */
 .payment-methods-box {
     display: flex;
@@ -1527,7 +1621,7 @@ canvas {
 /* ─── Log de Auditoria do Sistema ─── */
 .log-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 16px;
 }
@@ -1536,12 +1630,13 @@ canvas {
     background: var(--surface-2);
     border: 1px solid var(--line);
     border-radius: 12px;
-    padding: 12px;
+    padding: 12px 8px;
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
     gap: 4px;
+    min-width: 0;
 }
 
 .log-kpi-box small {
@@ -1605,6 +1700,10 @@ canvas {
     flex-direction: column;
     gap: 7px;
     box-shadow: var(--shadow-sm);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .log-item-top {

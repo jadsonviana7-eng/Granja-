@@ -1,5 +1,5 @@
 import { STORE_KEY, COMPANY_STORE_KEY, LOGS_STORE_KEY, DEFAULT_EMPRESA, FEED_PHASES, LEGACY_PHASES } from '../config/constants.js';
-import { dateToISO, getTodayISO, normalizeEggType, padZero } from '../utils/formatters.js';
+import { dateToISO, getTodayISO, normalizeEggType, padZero, parseSaleItemsMetadata } from '../utils/formatters.js';
 
 const today = getTodayISO();
 const initDate = new Date();
@@ -88,9 +88,12 @@ export function normalizeProduto(produto) {
 }
 
 export function normalizeColeta(coleta) {
-    const bruto = Number(coleta.bruto ?? coleta.coletados ?? coleta.coletado ?? 0) || 0;
+    const obs = String(coleta.observacoes || "");
+    const rawLiquido = coleta.liquido !== undefined ? Number(coleta.liquido) : null;
+    const isDescarte = Boolean(coleta.isDescarte) || (rawLiquido !== null && rawLiquido < 0) || obs.startsWith("DESCARTE:");
+    const bruto = isDescarte ? 0 : (Number(coleta.bruto ?? coleta.coletados ?? coleta.coletado ?? 0) || 0);
     const perda = Number(coleta.perda ?? coleta.perdas ?? 0) || 0;
-    const liquido = Number(coleta.liquido ?? (bruto - perda)) || 0;
+    const liquido = rawLiquido !== null ? rawLiquido : (bruto - perda);
 
     return {
         ...coleta,
@@ -99,18 +102,29 @@ export function normalizeColeta(coleta) {
         tipo: normalizeEggType(coleta.tipo || "Grande"),
         bruto,
         perda,
-        liquido
+        liquido,
+        observacoes: obs,
+        isDescarte
     };
 }
 
 export function normalizeHistorico(item) {
     const statusBruto = String(item.status || item.Status || "pago").toLowerCase();
     const status = statusBruto.includes("pendente") ? "pendente" : "pago";
+    const parsedMeta = parseSaleItemsMetadata(item.descricao);
+    const itens = (Array.isArray(item.itens) && item.itens.length > 0) ? item.itens : parsedMeta.itens;
+    const isMulti = Array.isArray(itens) && itens.length > 1;
+    const produtoFinal = isMulti
+        ? itens.map(it => `${it.qtd}x ${it.nome}`).join(" + ")
+        : (item.produto || "");
 
     return {
         ...item,
         id: item.id || Date.now() + Math.random(),
         data: dateToISO(item.data) || getTodayISO(),
+        produto: produtoFinal,
+        itens: itens || null,
+        descricao: parsedMeta.obsLimpa,
         valor: Number(item.valor ?? item.valor_total ?? 0) || 0,
         valorUnitario: Number(item.valorUnitario ?? item.valor_unitario ?? 0) || 0,
         qtd: Number(item.qtd ?? item.quantidade ?? 0) || 0,

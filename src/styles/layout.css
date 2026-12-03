@@ -1,7 +1,17 @@
 .app-shell {
     max-width: 1180px;
+    width: 100%;
     margin: 0 auto;
     padding: 16px 16px 0;
+    overflow-x: clip;
+    box-sizing: border-box;
+}
+
+.page,
+.page > * {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 /* ─── Topbar estilo SaaS AgTech ─── */
@@ -205,14 +215,22 @@ header.topbar {
 
 .grid-2 {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+    min-width: 0;
 }
 
 .grid-3 {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
+    min-width: 0;
+}
+
+.grid-2 > *,
+.grid-3 > * {
+    min-width: 0;
+    max-width: 100%;
 }
 
 .toolbar {
@@ -270,7 +288,7 @@ header.topbar {
         width: 44px;
     }
     .grid-2 {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     .tabs {
         display: none;

@@ -7,6 +7,15 @@
     margin-bottom: 18px;
     border: 1px solid rgba(221, 230, 219, 0.8);
     transition: box-shadow 0.2s ease;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.card canvas {
+    max-width: 100% !important;
 }
 
 .card-header {
@@ -16,6 +25,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
     background: transparent;
 }
 
