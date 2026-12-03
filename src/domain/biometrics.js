@@ -5,9 +5,10 @@ import { toast } from '../utils/icons.js';
 
 export const BIOMETRIC_STORAGE_KEY = "granjaViana_bio_v1";
 export const BIOMETRIC_UNLOCKED_KEY = "granjaViana_bio_unlocked";
-const AUTO_LOCK_INACTIVE_MS = 2 * 60 * 1000; // Bloqueia após 2 min em segundo plano
+const AUTO_LOCK_INACTIVE_MS = 15 * 60 * 1000; // Bloqueia após 15 min de inatividade
 
-let hiddenAtTimestamp = 0;
+let lastActivityTimestamp = Date.now();
+let inactivityLockTimer = null;
 let isVerifyingBiometric = false;
 
 function bufferToBase64Url(buffer) {
@@ -162,6 +163,7 @@ export async function toggleBiometricLock() {
             createdAt: Date.now()
         });
         markBiometricUnlockedForSession();
+        resetInactivityLockTimer();
         updateBiometricMenuUI();
 
         registrarLog({
@@ -251,6 +253,7 @@ export async function verifyBiometricUnlock() {
 
         if (assertion) {
             markBiometricUnlockedForSession();
+            resetInactivityLockTimer();
             if (lockEl) lockEl.style.display = "none";
             if (appEl) appEl.style.display = "block";
             toast("🔓 Acesso liberado!");
@@ -280,6 +283,31 @@ export async function usePasswordFallbackFromBiometric() {
     location.reload();
 }
 
+function triggerInactivityLockIfNeeded() {
+    const activeCfg = getBiometricConfig();
+    if (!activeCfg || !activeCfg.enabled) return;
+    const lockEl = document.getElementById("biometric-lock-screen");
+    const alreadyLocked = lockEl && lockEl.style.display === "flex";
+    if (alreadyLocked) return;
+
+    if (Date.now() - lastActivityTimestamp >= AUTO_LOCK_INACTIVE_MS) {
+        clearBiometricSessionFlag();
+        showBiometricLockScreen(true);
+    }
+}
+
+function resetInactivityLockTimer() {
+    lastActivityTimestamp = Date.now();
+    if (inactivityLockTimer) clearTimeout(inactivityLockTimer);
+
+    const activeCfg = getBiometricConfig();
+    if (!activeCfg || !activeCfg.enabled) return;
+
+    inactivityLockTimer = setTimeout(() => {
+        triggerInactivityLockIfNeeded();
+    }, AUTO_LOCK_INACTIVE_MS);
+}
+
 export function initBiometricGuard() {
     updateBiometricMenuUI();
 
@@ -289,20 +317,31 @@ export function initBiometricGuard() {
 
     if (cfg && cfg.enabled && !alreadyUnlocked && lockEl && lockEl.style.display === "flex") {
         showBiometricLockScreen(true);
+    } else if (cfg && cfg.enabled) {
+        resetInactivityLockTimer();
     }
+
+    // Monitora interações do usuário (com throttle de 5s) para contar 15 min de inatividade
+    let lastThrottle = 0;
+    const onUserActivity = () => {
+        const now = Date.now();
+        if (now - lastThrottle < 5000) return;
+        lastThrottle = now;
+        resetInactivityLockTimer();
+    };
+    ["pointerdown", "keydown", "touchstart", "click", "scroll"].forEach(evt => {
+        window.addEventListener(evt, onUserActivity, { passive: true });
+    });
 
     document.addEventListener("visibilitychange", () => {
         const activeCfg = getBiometricConfig();
         if (!activeCfg || !activeCfg.enabled) return;
 
-        if (document.visibilityState === "hidden") {
-            hiddenAtTimestamp = Date.now();
-        } else if (document.visibilityState === "visible" && hiddenAtTimestamp > 0) {
-            const awayMs = Date.now() - hiddenAtTimestamp;
-            hiddenAtTimestamp = 0;
-            if (awayMs >= AUTO_LOCK_INACTIVE_MS) {
-                clearBiometricSessionFlag();
-                showBiometricLockScreen(true);
+        if (document.visibilityState === "visible") {
+            if (Date.now() - lastActivityTimestamp >= AUTO_LOCK_INACTIVE_MS) {
+                triggerInactivityLockIfNeeded();
+            } else {
+                resetInactivityLockTimer();
             }
         }
     });
