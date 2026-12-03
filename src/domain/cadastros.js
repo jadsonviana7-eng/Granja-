@@ -10,6 +10,8 @@ import {
     isRacao,
     getPhaseLabel,
     normalizeEggType,
+    isEggProduct,
+    getProductSegment,
     getValueFromMask
 } from '../utils/formatters.js';
 import { iconSvg, deleteIcon, toast } from '../utils/icons.js';
@@ -98,6 +100,64 @@ export function renderClients() {
     `).join("");
 }
 
+export function toggleProductSegmentFields() {
+    const seg = document.getElementById("productSegment")?.value || "OVOS";
+    const eggTypeField = document.getElementById("productEggTypeField");
+    const eggsField = document.getElementById("productEggsField");
+    const laranjaField = document.getElementById("productLaranjaField");
+    const nameInput = document.getElementById("productName");
+    const priceLabel = document.getElementById("productPriceLabel");
+
+    if (seg === "LARANJA") {
+        if (eggTypeField) eggTypeField.style.display = "none";
+        if (eggsField) eggsField.style.display = "none";
+        if (laranjaField) laranjaField.style.display = "block";
+        if (nameInput) nameInput.placeholder = "Ex: Caixa Laranja Lima";
+        if (priceLabel) priceLabel.textContent = "Preço por Caixa (R$)";
+    } else if (seg === "OUTROS") {
+        if (eggTypeField) eggTypeField.style.display = "none";
+        if (eggsField) eggsField.style.display = "none";
+        if (laranjaField) laranjaField.style.display = "none";
+        if (nameInput) nameInput.placeholder = "Ex: Adubo Orgânico 20kg";
+        if (priceLabel) priceLabel.textContent = "Preço R$";
+    } else {
+        if (eggTypeField) eggTypeField.style.display = "block";
+        if (eggsField) eggsField.style.display = "block";
+        if (laranjaField) laranjaField.style.display = "none";
+        if (nameInput) nameInput.placeholder = "Ex: Bandeja 30 G";
+        if (priceLabel) priceLabel.textContent = "Preço R$";
+    }
+}
+
+export function toggleEditProductSegmentFields() {
+    const seg = document.getElementById("editProdSegment")?.value || "OVOS";
+    const eggTypeField = document.getElementById("editProdEggTypeField");
+    const eggsField = document.getElementById("editProdEggsField");
+    const eggsInput = document.getElementById("editProdEggs");
+    const laranjaField = document.getElementById("editProdLaranjaField");
+    const priceLabel = document.getElementById("editProdPriceLabel");
+
+    if (seg === "LARANJA") {
+        if (eggTypeField) eggTypeField.style.display = "none";
+        if (eggsField) eggsField.style.display = "none";
+        if (eggsInput) eggsInput.required = false;
+        if (laranjaField) laranjaField.style.display = "block";
+        if (priceLabel) priceLabel.textContent = "Preço por Caixa (R$)";
+    } else if (seg === "OUTROS") {
+        if (eggTypeField) eggTypeField.style.display = "none";
+        if (eggsField) eggsField.style.display = "none";
+        if (eggsInput) eggsInput.required = false;
+        if (laranjaField) laranjaField.style.display = "none";
+        if (priceLabel) priceLabel.textContent = "Preço R$";
+    } else {
+        if (eggTypeField) eggTypeField.style.display = "block";
+        if (eggsField) eggsField.style.display = "block";
+        if (eggsInput) eggsInput.required = true;
+        if (laranjaField) laranjaField.style.display = "none";
+        if (priceLabel) priceLabel.textContent = "Preço R$";
+    }
+}
+
 export function renderProducts() {
     const list = document.getElementById("productList");
     if (!list) return;
@@ -106,10 +166,13 @@ export function renderProducts() {
     const term = (document.getElementById("searchProductInput")?.value || "").trim().toLowerCase();
 
     const filtrados = term
-        ? (db.produtos || []).filter(p =>
-            String(p.nome || "").toLowerCase().includes(term) ||
-            String(p.tipoOvo || "").toLowerCase().includes(term)
-        )
+        ? (db.produtos || []).filter(p => {
+            const seg = getProductSegment(p);
+            const segText = seg === "LARANJA" ? "laranja caixa citros" : (seg === "OVOS" ? "ovos ovo" : "outros");
+            return String(p.nome || "").toLowerCase().includes(term) ||
+                String(p.tipoOvo || "").toLowerCase().includes(term) ||
+                segText.includes(term);
+        })
         : (db.produtos || []);
 
     if (countEl) {
@@ -122,6 +185,7 @@ export function renderProducts() {
     }
 
     list.innerHTML = filtrados.map(p => {
+        const seg = getProductSegment(p);
         let compHtml = "";
         if (p.composicao && p.composicao.length > 0) {
             const items = p.composicao.map(c => {
@@ -135,12 +199,28 @@ export function renderProducts() {
             }
         }
 
+        let segmentBadge = "";
+        let detailsLine = "";
+        if (seg === "LARANJA") {
+            segmentBadge = `<span class="badge amber" style="font-size: 0.65rem; min-height: 20px; padding: 0 8px;">🍊 ${esc(p.tipoOvo)}</span>`;
+            detailsLine = `Venda por Caixa · Caixa: ${money(p.preco)}`;
+        } else if (seg === "OVOS") {
+            segmentBadge = `<span class="badge blue" style="font-size: 0.65rem; min-height: 20px; padding: 0 8px;">🥚 Ovos ${esc(p.tipoOvo)}</span>`;
+            detailsLine = `${p.ovosPorItem || 0} ovos · Unit.: ${money(p.preco)}`;
+        } else {
+            segmentBadge = `<span class="badge green" style="font-size: 0.65rem; min-height: 20px; padding: 0 8px;">📦 ${esc(p.tipoOvo || "Outros")}</span>`;
+            detailsLine = `Unit.: ${money(p.preco)}`;
+        }
+
         return `
         <div class="item">
             <div style="display: flex; flex-direction: column; align-items: flex-start; width: 100%;">
-                <b style="font-size: 1.05rem;">${esc(p.nome)}</b>
-                <small style="color: var(--muted); margin-top: 2px;">
-                    ${esc(p.tipoOvo)} · ${p.ovosPorItem || 0} ovos · Unit.: ${money(p.preco)}
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <b style="font-size: 1.05rem;">${esc(p.nome)}</b>
+                    ${segmentBadge}
+                </div>
+                <small style="color: var(--muted); margin-top: 3px;">
+                    ${detailsLine}
                 </small>
                 ${compHtml}
             </div>
@@ -272,11 +352,24 @@ export function openProductEditModal(id) {
     const prod = state.db.produtos.find(p => p.id === id);
     if (!prod) return;
 
+    const seg = getProductSegment(prod);
     document.getElementById("editProdId").value = prod.id;
+    const segEl = document.getElementById("editProdSegment");
+    if (segEl) segEl.value = seg;
     document.getElementById("editProdName").value = prod.nome;
     document.getElementById("editProdPrice").value = money(prod.preco);
-    document.getElementById("editProdType").value = prod.tipoOvo;
-    document.getElementById("editProdEggs").value = prod.ovosPorItem;
+
+    if (seg === "LARANJA") {
+        const laranjaEl = document.getElementById("editProdLaranjaType");
+        if (laranjaEl) laranjaEl.value = prod.tipoOvo === "Laranja Pêra" ? "Laranja Pêra" : "Laranja Lima";
+        document.getElementById("editProdEggs").value = 0;
+    } else if (seg === "OVOS") {
+        document.getElementById("editProdType").value = isEggProduct(prod) ? prod.tipoOvo : "Grande";
+        document.getElementById("editProdEggs").value = prod.ovosPorItem;
+    } else {
+        document.getElementById("editProdEggs").value = 0;
+    }
+    toggleEditProductSegmentFields();
 
     renderInsumosNoProduto();
     if (prod.composicao) {
@@ -515,8 +608,16 @@ export async function handleProduct(e) {
         }
     });
 
-    const tipoOvo = normalizeEggType(document.getElementById("productType").value);
-    const ovosPorItem = parseInt(document.getElementById("productEggs").value, 10) || 0;
+    const segmento = document.getElementById("productSegment")?.value || "OVOS";
+    let tipoOvo = "Outros";
+    let ovosPorItem = 0;
+    if (segmento === "OVOS") {
+        tipoOvo = normalizeEggType(document.getElementById("productType").value);
+        ovosPorItem = parseInt(document.getElementById("productEggs").value, 10) || 0;
+    } else if (segmento === "LARANJA") {
+        tipoOvo = document.getElementById("productLaranjaType")?.value || "Laranja Lima";
+        ovosPorItem = 0;
+    }
 
     let id = Date.now();
     if (supabaseClient) {
@@ -538,9 +639,13 @@ export async function handleProduct(e) {
         acao: "INCLUSAO",
         modulo: "CADASTROS",
         resumo: `Novo produto cadastrado: ${nome} (${money(preco)})`,
-        detalhes: { id, nome, preco: money(preco), tipoOvo, ovosPorItem }
+        detalhes: { id, nome, segmento, preco: money(preco), classificacao: tipoOvo, ovosPorItem }
     });
     e.target.reset();
+    if (document.getElementById("productSegment")) {
+        document.getElementById("productSegment").value = segmento;
+    }
+    toggleProductSegmentFields();
     document.getElementById("productPrice").value = money(0);
     updateCompositionSummary();
     renderInsumosNoProduto();
@@ -565,8 +670,16 @@ export async function handleProductEdit(e) {
 
     const novoNome = document.getElementById("editProdName").value.trim();
     const novoPreco = getValueFromMask("editProdPrice");
-    const novoTipoOvo = normalizeEggType(document.getElementById("editProdType").value);
-    const novosOvos = parseInt(document.getElementById("editProdEggs").value, 10) || 0;
+    const novoSegmento = document.getElementById("editProdSegment")?.value || "OVOS";
+    let novoTipoOvo = "Outros";
+    let novosOvos = 0;
+    if (novoSegmento === "OVOS") {
+        novoTipoOvo = normalizeEggType(document.getElementById("editProdType").value);
+        novosOvos = parseInt(document.getElementById("editProdEggs").value, 10) || 0;
+    } else if (novoSegmento === "LARANJA") {
+        novoTipoOvo = document.getElementById("editProdLaranjaType")?.value || "Laranja Lima";
+        novosOvos = 0;
+    }
 
     if (supabaseClient) {
         const { error } = await supabaseClient.from('produtos').update({

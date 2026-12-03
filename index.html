@@ -612,16 +612,26 @@
                                 <h2>Novo Produto</h2>
                                 <span class="badge green" style="font-size: 0.68rem;">Cadastro</span>
                             </div>
-                            <div class="field">
-                                <label for="productName">Nome do Produto</label>
-                                <input id="productName" type="text" placeholder="Ex: Bandeja 30 G">
+                            <div class="grid-2">
+                                <div class="field">
+                                    <label for="productSegment">Segmento</label>
+                                    <select id="productSegment" onchange="toggleProductSegmentFields()">
+                                        <option value="OVOS">🥚 Ovos</option>
+                                        <option value="LARANJA">🍊 Laranjas (Caixa)</option>
+                                        <option value="OUTROS">📦 Outros Produtos</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="productName">Nome do Produto</label>
+                                    <input id="productName" type="text" placeholder="Ex: Bandeja 30 G">
+                                </div>
                             </div>
                             <div class="grid-3">
                                 <div class="field">
-                                    <label for="productPrice">Preço R$</label>
+                                    <label for="productPrice" id="productPriceLabel">Preço R$</label>
                                     <input id="productPrice" type="text" inputmode="decimal">
                                 </div>
-                                <div class="field">
+                                <div class="field" id="productEggTypeField">
                                     <label for="productType">Tipo Ovo</label>
                                     <select id="productType">
                                         <option value="Grande">Grande</option>
@@ -629,9 +639,16 @@
                                         <option value="Pequeno">Pequeno</option>
                                     </select>
                                 </div>
-                                <div class="field">
+                                <div class="field" id="productEggsField">
                                     <label for="productEggs">Qtd Ovos</label>
                                     <input id="productEggs" type="number" value="30">
+                                </div>
+                                <div class="field" id="productLaranjaField" style="display: none; grid-column: span 2;">
+                                    <label for="productLaranjaType">Variedade da Laranja (Venda por Caixa)</label>
+                                    <select id="productLaranjaType">
+                                        <option value="Laranja Lima">Laranja Lima (Caixa)</option>
+                                        <option value="Laranja Pêra">Laranja Pêra (Caixa)</option>
+                                    </select>
                                 </div>
                             </div>
 
@@ -658,7 +675,7 @@
                             </div>
                             <div class="cadastro-search-wrap">
                                 <i class="fas fa-search"></i>
-                                <input id="searchProductInput" type="text" placeholder="Buscar produto por nome ou tipo de ovo..." oninput="renderProducts()">
+                                <input id="searchProductInput" type="text" placeholder="Buscar produto por nome, segmento ou variedade..." oninput="renderProducts()">
                             </div>
                             <div class="list" id="productList"></div>
                         </div>
@@ -1084,26 +1101,41 @@
                     <div class="grid-2">
                         <div class="field">
                             <label>Produto</label>
-                            <select id="saleProduct" onchange="updateProductPrice()" required>
+                            <select id="saleProduct" onchange="updateProductPrice()">
                                 <option value="">Selecione um produto...</option>
                             </select>
                         </div>
                         <div class="field">
                             <label>Quantidade</label>
-                            <input type="number" id="saleQty" step="1" value="1" oninput="calculateSaleTotal()"
-                                required>
+                            <input type="number" id="saleQty" step="1" min="1" value="1" oninput="calculateSaleTotal()">
                         </div>
                     </div>
-                    <div class="grid-3" style="background: var(--surface-2); padding: 10px; border-radius: 8px;">
-                        <div class="field">
+                    <div class="grid-2" style="align-items: end; gap: 10px;">
+                        <div class="field" style="margin-bottom: 0;">
                             <label>V. Unitário (R$)</label>
-                            <input type="text" id="saleUnitValue" inputmode="decimal">
+                            <input type="text" id="saleUnitValue" inputmode="decimal" oninput="calculateSaleTotal()">
                         </div>
-                        <div class="field">
+                        <div class="field" style="margin-bottom: 0;">
+                            <button type="button" class="btn ghost full btn-add-cart" onclick="addProductToSaleCart()">
+                                <i class="fas fa-cart-plus"></i> Adicionar Produto
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="saleCartContainer" class="sale-cart-box" style="display: none;">
+                        <div class="sale-cart-header">
+                            <span><i class="fas fa-shopping-basket"></i> Itens na Venda</span>
+                            <span id="saleCartCount" class="badge green" style="font-size: 0.65rem; min-height: 20px; padding: 0 8px;">0 itens</span>
+                        </div>
+                        <div id="saleCartList" class="sale-cart-list"></div>
+                    </div>
+
+                    <div class="grid-2" style="background: var(--surface-2); padding: 10px; border-radius: 10px; margin-top: 12px; border: 1px solid var(--line);">
+                        <div class="field" style="margin-bottom: 0;">
                             <label>Desconto (R$)</label>
-                            <input type="text" id="saleDiscount" inputmode="decimal" value="R$ 0,00">
+                            <input type="text" id="saleDiscount" inputmode="decimal" value="R$ 0,00" oninput="calculateSaleTotal()">
                         </div>
-                        <div class="field">
+                        <div class="field" style="margin-bottom: 0;">
                             <label>Total Final</label>
                             <input type="text" id="saleTotal"
                                 style="background: #eef2ff; color: var(--blue); font-weight: 800;" readonly>
@@ -1112,14 +1144,27 @@
                     <div class="grid-2" style="margin-top: 15px;">
                         <div class="field">
                             <label>Status do Pagamento</label>
-                            <select id="saleStatus">
+                            <select id="saleStatus" onchange="syncSaleObsByStatus()">
                                 <option value="pago">Pago</option>
                                 <option value="pendente">Pendente (Fiado)</option>
                             </select>
                         </div>
                         <div class="field">
                             <label>Observações</label>
-                            <input type="text" id="saleObs" placeholder="Ex: Pix, Dinheiro...">
+                            <input type="text" id="saleObs" placeholder="Ex: Pago via Pix, Dinheiro...">
+                        </div>
+                    </div>
+                    <div id="salePaymentMethodsWrap" class="payment-methods-box">
+                        <span class="payment-methods-label">Forma de Pagamento:</span>
+                        <div class="payment-methods-chips">
+                            <label class="pay-chip-checkbox">
+                                <input type="checkbox" id="salePayPix" onchange="syncSalePaymentMethodsObs('sale')">
+                                <span><i class="fas fa-qrcode"></i> Via Pix</span>
+                            </label>
+                            <label class="pay-chip-checkbox">
+                                <input type="checkbox" id="salePayCash" onchange="syncSalePaymentMethodsObs('sale')">
+                                <span><i class="fas fa-money-bill-wave"></i> Em Dinheiro</span>
+                            </label>
                         </div>
                     </div>
                 </div>
@@ -1275,26 +1320,43 @@
             <form id="productEditForm" style="display: flex; flex-direction: column; flex: 1; overflow: hidden;">
                 <input type="hidden" id="editProdId">
                 <div class="modal-body">
-                    <div class="field">
-                        <label>Nome do Produto</label>
-                        <input id="editProdName" type="text" required>
-                    </div>
-                    <div class="grid-3">
+                    <div class="grid-2">
                         <div class="field">
-                            <label>Preço R$</label>
-                            <input id="editProdPrice" type="text" inputmode="decimal" required>
-                        </div>
-                        <div class="field">
-                            <label>Tipo Ovo</label>
-                            <select id="editProdType">
-                                <option>Grande</option>
-                                <option value="Medio">Médio</option>
-                                <option>Pequeno</option>
+                            <label for="editProdSegment">Segmento</label>
+                            <select id="editProdSegment" onchange="toggleEditProductSegmentFields()">
+                                <option value="OVOS">🥚 Ovos</option>
+                                <option value="LARANJA">🍊 Laranjas (Caixa)</option>
+                                <option value="OUTROS">📦 Outros Produtos</option>
                             </select>
                         </div>
                         <div class="field">
-                            <label>Qtd Ovos</label>
+                            <label for="editProdName">Nome do Produto</label>
+                            <input id="editProdName" type="text" required>
+                        </div>
+                    </div>
+                    <div class="grid-3">
+                        <div class="field">
+                            <label for="editProdPrice" id="editProdPriceLabel">Preço R$</label>
+                            <input id="editProdPrice" type="text" inputmode="decimal" required>
+                        </div>
+                        <div class="field" id="editProdEggTypeField">
+                            <label for="editProdType">Tipo Ovo</label>
+                            <select id="editProdType">
+                                <option value="Grande">Grande</option>
+                                <option value="Medio">Médio</option>
+                                <option value="Pequeno">Pequeno</option>
+                            </select>
+                        </div>
+                        <div class="field" id="editProdEggsField">
+                            <label for="editProdEggs">Qtd Ovos</label>
                             <input id="editProdEggs" type="number" required>
+                        </div>
+                        <div class="field" id="editProdLaranjaField" style="display: none; grid-column: span 2;">
+                            <label for="editProdLaranjaType">Variedade da Laranja (Venda por Caixa)</label>
+                            <select id="editProdLaranjaType">
+                                <option value="Laranja Lima">Laranja Lima (Caixa)</option>
+                                <option value="Laranja Pêra">Laranja Pêra (Caixa)</option>
+                            </select>
                         </div>
                     </div>
 
@@ -1797,7 +1859,7 @@
                     <div class="grid-2">
                         <div class="field">
                             <label>Status de Pagamento</label>
-                            <select id="editStatus" onchange="togglePaymentDateField()">
+                            <select id="editStatus" onchange="togglePaymentDateField(true)">
                                 <option value="pago">Pago / Concluído</option>
                                 <option value="pendente">Pendente / Fiado</option>
                             </select>
@@ -1808,9 +1870,23 @@
                         </div>
                     </div>
 
+                    <div id="editPaymentMethodsWrap" class="payment-methods-box" style="display: none; margin-bottom: 12px;">
+                        <span class="payment-methods-label">Forma de Pagamento:</span>
+                        <div class="payment-methods-chips">
+                            <label class="pay-chip-checkbox">
+                                <input type="checkbox" id="editPayPix" onchange="syncSalePaymentMethodsObs('edit')">
+                                <span><i class="fas fa-qrcode"></i> Via Pix</span>
+                            </label>
+                            <label class="pay-chip-checkbox">
+                                <input type="checkbox" id="editPayCash" onchange="syncSalePaymentMethodsObs('edit')">
+                                <span><i class="fas fa-money-bill-wave"></i> Em Dinheiro</span>
+                            </label>
+                        </div>
+                    </div>
+
                     <div class="field">
                         <label>Observações</label>
-                        <input type="text" id="editObs">
+                        <input type="text" id="editObs" placeholder="Ex: Pago via Pix, Dinheiro...">
                     </div>
                 </div>
 

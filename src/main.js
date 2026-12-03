@@ -57,6 +57,8 @@ import {
     closeInsumoEditModal,
     toggleUnitIndicator,
     toggleEditUnitIndicator,
+    toggleProductSegmentFields,
+    toggleEditProductSegmentFields,
     handleInsumo,
     handleInsumoEdit,
     handleClient,
@@ -74,6 +76,10 @@ import {
     updateExpenseInsumoFields,
     calculateSaleTotal,
     updateProductPrice,
+    addProductToSaleCart,
+    removeProductFromSaleCart,
+    syncSaleObsByStatus,
+    syncSalePaymentMethodsObs,
     calculateExpenseTotal,
     toggleExpenseInstallments,
     handleSale,
@@ -145,6 +151,7 @@ export function render() {
     renderSubTabsIcons();
     updateExpenseInsumoFields();
     toggleUnitIndicator();
+    toggleProductSegmentFields();
 }
 
 registerRenderCallback(render);
@@ -180,7 +187,7 @@ function bindForms() {
     document.getElementById("companyConfigForm")?.addEventListener("submit", handleCompanyConfigSave);
 
     document.getElementById("filterType")?.addEventListener("change", renderExtract);
-    document.getElementById("editStatus")?.addEventListener("change", togglePaymentDateField);
+    document.getElementById("editStatus")?.addEventListener("change", () => togglePaymentDateField(true));
 
     window.addEventListener("click", () => {
         document.getElementById("user-dropdown")?.classList.remove("show");
@@ -245,7 +252,13 @@ Object.assign(window, {
     saveGalinhas,
     toggleUnitIndicator,
     toggleEditUnitIndicator,
+    toggleProductSegmentFields,
+    toggleEditProductSegmentFields,
     updateProductPrice,
+    addProductToSaleCart,
+    removeProductFromSaleCart,
+    syncSaleObsByStatus,
+    syncSalePaymentMethodsObs,
     calculateSaleTotal,
     updateExpenseInsumoFields,
     calculateExpenseTotal,

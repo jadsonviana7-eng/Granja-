@@ -57,6 +57,64 @@ export function normalizeEggType(tipo) {
     return tipo === "Médio" ? "Medio" : (tipo || "Grande");
 }
 
+export function isEggProduct(prod) {
+    const tipo = String(prod?.tipoOvo || prod?.tipo_ovo || "").trim();
+    return tipo === "Grande" || tipo === "Medio" || tipo === "Médio" || tipo === "Pequeno";
+}
+
+export function getProductSegment(prod) {
+    const tipo = String(prod?.tipoOvo || prod?.tipo_ovo || "").trim().toLowerCase();
+    if (tipo.includes("laranja")) return "LARANJA";
+    if (isEggProduct(prod)) return "OVOS";
+    return "OUTROS";
+}
+
+export function getProductUnit(prod) {
+    return getProductSegment(prod) === "LARANJA" ? "cx" : "un";
+}
+
+const SALE_ITEMS_MARKER = "__ITENS__:";
+
+export function parseSaleItemsMetadata(rawDescricao) {
+    const raw = String(rawDescricao || "");
+    const idx = raw.indexOf(SALE_ITEMS_MARKER);
+    if (idx === -1) {
+        return { obsLimpa: raw.trim(), itens: null };
+    }
+    const obsLimpa = raw.slice(0, idx).trim();
+    const jsonPart = raw.slice(idx + SALE_ITEMS_MARKER.length).trim();
+    try {
+        const parsed = JSON.parse(jsonPart);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+            const itens = parsed.map(it => ({
+                produtoId: it.id ?? it.produtoId ?? null,
+                nome: String(it.n ?? it.nome ?? "Produto"),
+                qtd: Number(it.q ?? it.qtd) || 0,
+                valorUnitario: Number(it.vu ?? it.valorUnitario) || 0,
+                unidade: String(it.u ?? it.unidade ?? "un")
+            })).filter(it => it.qtd > 0);
+            return { obsLimpa, itens: itens.length > 0 ? itens : null };
+        }
+    } catch (_) {}
+    return { obsLimpa, itens: null };
+}
+
+export function encodeSaleItemsMetadata(obsLimpa, itens) {
+    const cleanObs = String(obsLimpa || "").trim();
+    if (!Array.isArray(itens) || itens.length <= 1) {
+        return cleanObs;
+    }
+    const compact = itens.map(it => ({
+        id: it.produtoId ?? it.id ?? null,
+        n: it.nome ?? it.n ?? "Produto",
+        q: Number(it.qtd ?? it.q) || 0,
+        vu: Number(it.valorUnitario ?? it.vu) || 0,
+        u: it.unidade ?? it.u ?? "un"
+    }));
+    const serialized = `${SALE_ITEMS_MARKER}${JSON.stringify(compact)}`;
+    return cleanObs ? `${cleanObs} ${serialized}` : serialized;
+}
+
 export function formatarCampoMoeda(e) {
     let value = e.target.value.replace(/\D/g, "");
     value = (value / 100).toFixed(2).replace(".", ",");

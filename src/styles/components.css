@@ -89,7 +89,7 @@ label {
     letter-spacing: 0.01em;
 }
 
-input, select {
+input:not([type="checkbox"]):not([type="radio"]), select {
     width: 100%;
     min-height: 44px;
     border: 1.5px solid var(--line);
@@ -102,7 +102,7 @@ input, select {
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-input:focus, select:focus {
+input:not([type="checkbox"]):not([type="radio"]):focus, select:focus {
     outline: none;
     border-color: var(--green);
     box-shadow: 0 0 0 3px rgba(27, 122, 67, 0.14);

@@ -2,7 +2,7 @@ import { NOMES_MESES, COMPANY_STORE_KEY, DEFAULT_EMPRESA } from '../config/const
 import { state, save, normalizeEmpresa, isCurrentUserAdmin } from '../state/store.js';
 import { supabaseClient, dbSalvarDadosEmpresa } from '../services/supabase.js';
 import { registrarLog } from '../services/logger.js';
-import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj } from '../utils/formatters.js';
+import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj, isEggProduct, getProductSegment, getProductUnit } from '../utils/formatters.js';
 import { toast } from '../utils/icons.js';
 
 let currentReceiptSaleId = null;
@@ -569,20 +569,71 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
         c => String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
-    const produtoNome = sale.produto || "Ovos / Produto da Granja";
-    const produtoCad = (db.produtos || []).find(
-        p => String(p.id) === String(sale.produto_id) || String(p.nome || "").trim().toLowerCase() === String(produtoNome).trim().toLowerCase()
-    );
+    const hasMultiItems = Array.isArray(sale.itens) && sale.itens.length > 0;
+    const itensTabela = hasMultiItems
+        ? sale.itens.map(it => {
+            const pCad = (db.produtos || []).find(
+                p => (it.produtoId && String(p.id) === String(it.produtoId)) ||
+                     String(p.nome || "").trim().toLowerCase() === String(it.nome || "").trim().toLowerCase()
+            );
+            const q = Number(it.qtd) || 1;
+            const vu = Number(it.valorUnitario) || 0;
+            return {
+                nome: it.nome || pCad?.nome || "Produto",
+                qtd: q,
+                valorUnitario: vu,
+                subtotal: q * vu,
+                unidade: it.unidade || (pCad ? getProductUnit(pCad) : "un"),
+                produtoCad: pCad
+            };
+        })
+        : (() => {
+            const produtoNome = sale.produto || "Ovos / Produto da Granja";
+            const produtoCad = (db.produtos || []).find(
+                p => String(p.id) === String(sale.produto_id) || String(p.nome || "").trim().toLowerCase() === String(produtoNome).trim().toLowerCase()
+            );
+            const qtdSingle = Number(sale.qtd ?? sale.quantidade) || 1;
+            const vuSingle = Number(sale.valorUnitario ?? sale.valor_unitario) || (qtdSingle > 0 ? (Number(sale.valor) || 0) / qtdSingle : 0);
+            return [{
+                nome: produtoNome,
+                qtd: qtdSingle,
+                valorUnitario: vuSingle,
+                subtotal: qtdSingle * vuSingle,
+                unidade: sale.unidade || (produtoCad ? getProductUnit(produtoCad) : "un"),
+                produtoCad
+            }];
+        })();
 
-    const qtd = Number(sale.qtd ?? sale.quantidade) || 1;
-    const valorUnitario = Number(sale.valorUnitario ?? sale.valor_unitario) || (qtd > 0 ? (Number(sale.valor) || 0) / qtd : 0);
-    const subtotalBruto = qtd * valorUnitario;
+    const subtotalBruto = itensTabela.reduce((acc, it) => acc + it.subtotal, 0);
     const desconto = Number(sale.desconto) || 0;
     const valorTotal = Number(sale.valor ?? sale.valor_total) || Math.max(0, subtotalBruto - desconto);
 
-    const ovosPorUn = Number(produtoCad?.ovosPorItem) || 0;
-    const totalOvosVenda = ovosPorUn > 0 ? ovosPorUn * qtd : 0;
-    const tipoOvoProd = produtoCad?.tipoOvo ? `Ovos ${produtoCad.tipoOvo}` : "";
+    const itensRowsHtml = itensTabela.map((it, idx) => {
+        const pCad = it.produtoCad;
+        const ovosPorUn = Number(pCad?.ovosPorItem) || 0;
+        const totalOvosVenda = ovosPorUn > 0 ? ovosPorUn * it.qtd : 0;
+        const prodSeg = pCad ? getProductSegment(pCad) : (it.unidade === "cx" ? "LARANJA" : "OVOS");
+        const tipoOvoProd = pCad?.tipoOvo
+            ? (isEggProduct(pCad) ? `Ovos ${pCad.tipoOvo}` : pCad.tipoOvo)
+            : "";
+
+        return `
+            <tr>
+                <td class="col-item" style="text-align: center; font-weight: 700; color: #64748b;">${String(idx + 1).padStart(2, "0")}</td>
+                <td>
+                    <div class="inv-prod-title">${esc(it.nome)}</div>
+                    <div class="inv-prod-sub">
+                        ${tipoOvoProd ? `<span>${prodSeg === "LARANJA" ? "Variedade" : "Classificação"}: <strong>${esc(tipoOvoProd)}</strong></span>` : ""}
+                        ${prodSeg === "LARANJA" ? `<span>Embalagem: <strong>Caixa</strong></span>` : (ovosPorUn > 0 ? `<span>Embalagem: <strong>${ovosPorUn} ovos/un</strong></span>` : "")}
+                        ${totalOvosVenda > 0 ? `<span>Total: <strong>${totalOvosVenda.toLocaleString('pt-BR')} ovos</strong></span>` : ""}
+                    </div>
+                </td>
+                <td class="col-qty" style="text-align: center; font-weight: 700; white-space: nowrap;">${formatNumber(it.qtd)} ${esc(it.unidade)}</td>
+                <td class="col-unit" style="text-align: right; white-space: nowrap;">${money(it.valorUnitario)}</td>
+                <td class="col-sub" style="text-align: right; font-weight: 700; white-space: nowrap;">${money(it.subtotal)}</td>
+            </tr>
+        `;
+    }).join("");
 
     const statusAtual = String(sale.status || "pago").toLowerCase();
     const isPago = statusAtual === "pago";
@@ -590,7 +641,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
     const dataPagBR = sale.dataPagamento ? formatarDataBR(sale.dataPagamento) : (isPago ? dataVendaBR : "");
 
     const numRecibo = String(sale.id || "").slice(-6).padStart(6, "0");
-    const logoUrl = new URL('logo.png', window.location.href).href;
+    const logoUrl = new URL('logo.png?v=3', window.location.href).href;
 
     const metaLines = [];
     if (emp.documento) {
@@ -681,20 +732,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                         </tr>
                     </thead>
                     <tbody>
-                        <tr>
-                            <td class="col-item" style="text-align: center; font-weight: 700; color: #64748b;">01</td>
-                            <td>
-                                <div class="inv-prod-title">${esc(produtoNome)}</div>
-                                <div class="inv-prod-sub">
-                                    ${tipoOvoProd ? `<span>Classificação: <strong>${esc(tipoOvoProd)}</strong></span>` : ""}
-                                    ${ovosPorUn > 0 ? `<span>Embalagem: <strong>${ovosPorUn} ovos/un</strong></span>` : ""}
-                                    ${totalOvosVenda > 0 ? `<span>Total: <strong>${totalOvosVenda.toLocaleString('pt-BR')} ovos</strong></span>` : ""}
-                                </div>
-                            </td>
-                            <td class="col-qty" style="text-align: center; font-weight: 700; white-space: nowrap;">${formatNumber(qtd)} ${esc(sale.unidade || "un")}</td>
-                            <td class="col-unit" style="text-align: right; white-space: nowrap;">${money(valorUnitario)}</td>
-                            <td class="col-sub" style="text-align: right; font-weight: 700; white-space: nowrap;">${money(subtotalBruto)}</td>
-                        </tr>
+                        ${itensRowsHtml}
                     </tbody>
                 </table>
             </div>
@@ -823,17 +861,19 @@ export function getInvoiceStyles(mode = "single", forPdf = false) {
             flex: 1;
         }
         .inv-logo {
-            width: 68px;
-            height: 68px;
+            width: 78px;
+            height: 78px;
             object-fit: contain;
-            border-radius: 12px;
+            border-radius: 50%;
             border: 1px solid #e2e8f0;
-            padding: 4px;
+            padding: 2px;
             background: #ffffff;
+            image-rendering: -webkit-optimize-contrast;
+            flex-shrink: 0;
         }
         .a4-invoice-sheet.is-compact .inv-logo {
-            width: 50px;
-            height: 50px;
+            width: 58px;
+            height: 58px;
         }
         .inv-company-name {
             margin: 0;
@@ -1585,7 +1625,7 @@ async function generateReceiptPdfFile(sale, mode = "single") {
         const targetHeight = targetEl.scrollHeight || targetEl.offsetHeight || 900;
 
         const canvas = await window.html2canvas(targetEl, {
-            scale: 2,
+            scale: 3,
             useCORS: true,
             allowTaint: true,
             backgroundColor: "#ffffff",
@@ -1624,7 +1664,7 @@ async function generateReceiptPdfFile(sale, mode = "single") {
         }
 
         const offsetX = (pageWidth - renderWidth) / 2;
-        const imgData = canvas.toDataURL("image/jpeg", 0.96);
+        const imgData = canvas.toDataURL("image/jpeg", 0.98);
         pdf.addImage(imgData, "JPEG", offsetX, marginTop, renderWidth, renderHeight);
 
         const pdfBlob = pdf.output("blob");
@@ -2613,10 +2653,11 @@ export function showProductionReport() {
 
     const prodsTableBody = document.getElementById("prodReportProductsBody");
     if (prodsTableBody) {
-        if (db.produtos.length === 0) {
-            prodsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:var(--muted);">Nenhum produto cadastrado na aba Dados.</td></tr>';
+        const produtosOvos = db.produtos.filter(p => Number(p.ovosPorItem) > 0);
+        if (produtosOvos.length === 0) {
+            prodsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:var(--muted);">Nenhum produto de ovos cadastrado na aba Dados.</td></tr>';
         } else {
-            prodsTableBody.innerHTML = db.produtos.map((p, idx) => {
+            prodsTableBody.innerHTML = produtosOvos.map((p, idx) => {
                 const ovosItem = Number(p.ovosPorItem) || 0;
                 const qtdEquiv = ovosItem > 0 ? (totalLiquido / ovosItem) : 0;
                 const qtdInt = ovosItem > 0 ? Math.floor(totalLiquido / ovosItem) : 0;

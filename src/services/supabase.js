@@ -10,7 +10,7 @@ import {
     normalizeEmpresa,
     triggerRender
 } from '../state/store.js';
-import { getInsumoUnit, getPhaseLabel } from '../utils/formatters.js';
+import { getInsumoUnit, getPhaseLabel, parseSaleItemsMetadata, getProductUnit } from '../utils/formatters.js';
 import { toast } from '../utils/icons.js';
 
 const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || "https://kbmvwzzdisvefkseztua.supabase.co";
@@ -177,19 +177,26 @@ export async function loadFromSupabase() {
         db.historico = (resTrans.data || []).map(t => {
             const cliente = (resCli.data || []).find(c => c.id === t.cliente_id);
             const produto = (resProd.data || []).find(p => p.id === t.produto_id);
+            const { obsLimpa, itens } = parseSaleItemsMetadata(t.descricao);
+            const isMulti = Array.isArray(itens) && itens.length > 1;
+            const resumoProduto = isMulti
+                ? itens.map(it => `${it.qtd}x ${it.nome}`).join(" + ")
+                : (produto?.nome || '');
             return normalizeHistorico({
                 id: t.id,
                 data: t.data_transacao,
                 tipo: t.tipo,
                 cliente: cliente?.nome || '',
-                produto: produto?.nome || '',
+                produto: resumoProduto,
+                unidade: !isMulti && produto ? getProductUnit({ tipoOvo: produto.tipo_ovo }) : (isMulti ? 'itens' : ''),
+                itens: itens || null,
                 cliente_id: t.cliente_id,
                 produto_id: t.produto_id,
                 qtd: t.quantidade,
                 valorUnitario: Number(t.valor_unitario) || 0,
                 desconto: Number(t.desconto) || 0,
                 valor: Number(t.valor_total) || 0,
-                descricao: t.descricao || '',
+                descricao: obsLimpa,
                 status: t.status || 'pago',
                 dataPagamento: t.data_pagamento || ''
             });
@@ -221,9 +228,18 @@ export async function loadFromSupabase() {
         });
         db.historico.forEach(h => {
             if (h.tipo === "VENDA") {
-                const prod = db.produtos.find(p => p.nome === h.produto);
-                if (prod && prod.tipoOvo && db.estoque[prod.tipoOvo] !== undefined) {
-                    db.estoque[prod.tipoOvo] -= (prod.ovosPorItem * h.qtd);
+                if (Array.isArray(h.itens) && h.itens.length > 0) {
+                    h.itens.forEach(it => {
+                        const prod = db.produtos.find(p => String(p.id) === String(it.produtoId) || p.nome === it.nome);
+                        if (prod && prod.tipoOvo && db.estoque[prod.tipoOvo] !== undefined) {
+                            db.estoque[prod.tipoOvo] -= (prod.ovosPorItem * (Number(it.qtd) || 0));
+                        }
+                    });
+                } else {
+                    const prod = db.produtos.find(p => p.nome === h.produto);
+                    if (prod && prod.tipoOvo && db.estoque[prod.tipoOvo] !== undefined) {
+                        db.estoque[prod.tipoOvo] -= (prod.ovosPorItem * h.qtd);
+                    }
                 }
             }
         });
