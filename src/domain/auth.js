@@ -5,6 +5,7 @@ import { supabaseClient, loadFromSupabase } from '../services/supabase.js';
 import { registrarLog } from '../services/logger.js';
 import { esc } from '../utils/formatters.js';
 import { iconSvg, deleteIcon, toast } from '../utils/icons.js';
+import { markBiometricUnlockedForSession, clearBiometricSessionFlag, updateBiometricMenuUI } from './biometrics.js';
 
 let cropper = null;
 let tempAvatarBase64 = null;
@@ -34,7 +35,9 @@ export async function handleLogin(e) {
     const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
     if (error) return toast("Erro no login: " + error.message);
 
+    markBiometricUnlockedForSession();
     await checkAuthState();
+    updateBiometricMenuUI();
     registrarLog({
         acao: "AUTENTICACAO",
         modulo: "ACESSO",
@@ -82,6 +85,7 @@ export async function confirmLogout() {
         detalhes: { email: state.currentUser?.email || "" }
     });
     localStorage.removeItem(USER_PROFILE_CACHE_KEY);
+    clearBiometricSessionFlag();
     await supabaseClient.auth.signOut();
     location.reload();
 }
@@ -397,8 +401,10 @@ export async function checkAuthState() {
 
     if (user) {
         state.currentUser = user;
+        const bioEl = document.getElementById('biometric-lock-screen');
+        const isBioLocked = bioEl && bioEl.style.display === 'flex';
         if (authScreen) authScreen.style.display = 'none';
-        if (appContent) appContent.style.display = 'block';
+        if (appContent && !isBioLocked) appContent.style.display = 'block';
 
         let cachedProfile = null;
         try {

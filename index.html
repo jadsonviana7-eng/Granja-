@@ -124,6 +124,25 @@
         </div>
     </div>
 
+    <!-- Tela de Desbloqueio Biométrico (Impressão Digital / WebAuthn) -->
+    <div id="biometric-lock-screen" class="bio-lock-overlay" style="display: none;">
+        <div class="bio-lock-card">
+            <img src="logo.png?v=3" alt="Logo Granja" class="bio-lock-logo">
+            <h2 class="bio-lock-title">Granja Rancho do Viana</h2>
+            <div class="bio-lock-user" id="bioLockUserName">Bem-vindo de volta</div>
+            <div class="bio-fingerprint-ring" onclick="verifyBiometricUnlock()">
+                <i class="fas fa-fingerprint"></i>
+            </div>
+            <p class="bio-lock-msg" id="bioLockStatusMsg">Use sua impressão digital para continuar</p>
+            <button type="button" id="btnBioUnlock" class="btn primary full" onclick="verifyBiometricUnlock()">
+                <i class="fas fa-fingerprint"></i> Desbloquear com Digital
+            </button>
+            <button type="button" class="btn-link bio-lock-fallback" onclick="usePasswordFallbackFromBiometric()">
+                Entrar com e-mail e senha
+            </button>
+        </div>
+    </div>
+
     <main class="app-shell" id="app-content" style="display: none;">
     <script>
         (function () {
@@ -140,12 +159,31 @@
                         }
                     }
                 }
+                var bioEnabled = false;
+                var bioUnlocked = false;
+                try {
+                    var rawBio = localStorage.getItem("granjaViana_bio_v1");
+                    if (rawBio) {
+                        var parsedBio = JSON.parse(rawBio);
+                        bioEnabled = Boolean(parsedBio && parsedBio.enabled && parsedBio.credentialId);
+                    }
+                    bioUnlocked = sessionStorage.getItem("granjaViana_bio_unlocked") === "1";
+                } catch (e) {}
+
                 var authEl = document.getElementById("auth-screen");
                 var appEl = document.getElementById("app-content");
+                var bioEl = document.getElementById("biometric-lock-screen");
                 if (hasSession) {
                     if (authEl) authEl.style.display = "none";
-                    if (appEl) appEl.style.display = "block";
+                    if (bioEnabled && !bioUnlocked && bioEl) {
+                        bioEl.style.display = "flex";
+                        if (appEl) appEl.style.display = "none";
+                    } else {
+                        if (bioEl) bioEl.style.display = "none";
+                        if (appEl) appEl.style.display = "block";
+                    }
                 } else {
+                    if (bioEl) bioEl.style.display = "none";
                     if (authEl) authEl.style.display = "flex";
                     if (appEl) appEl.style.display = "none";
                 }
@@ -177,6 +215,10 @@
                     </div>
                     <button id="dropdownInstallBtn" type="button" class="dropdown-item" style="display: none;"><i
                             class="fas fa-cloud-download-alt"></i> Instalar Aplicativo</button>
+                    <button id="dropdownBiometricBtn" type="button" onclick="toggleBiometricLock()"
+                        class="dropdown-item"><i class="fas fa-fingerprint"></i> Ativar Digital</button>
+                    <button id="dropdownLockNowBtn" type="button" onclick="lockAppNow()"
+                        class="dropdown-item" style="display: none;"><i class="fas fa-lock"></i> Bloquear App</button>
                     <button onclick="showPage('page-configuracoes')" class="dropdown-item"><i
                             class="fas fa-user-edit"></i> Editar Perfil</button>
                     <button onclick="handleLogout()" class="dropdown-item logout"><i class="fas fa-sign-out-alt"></i>

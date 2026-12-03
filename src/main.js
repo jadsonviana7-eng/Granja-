@@ -141,6 +141,13 @@ import {
 } from './ui/navigation.js';
 import { setDefaultDates, setupCurrencyMasks, setupPhoneMasks } from './utils/formatters.js';
 import { renderSystemLogs, exportarLogsCSV } from './services/logger.js';
+import {
+    toggleBiometricLock,
+    verifyBiometricUnlock,
+    lockAppNow,
+    usePasswordFallbackFromBiometric,
+    initBiometricGuard
+} from './domain/biometrics.js';
 import { toast } from './utils/icons.js';
 
 export function render() {
@@ -305,6 +312,10 @@ Object.assign(window, {
     requestSelfHostedPairingCode,
     renderSystemLogs,
     exportarLogsCSV,
+    toggleBiometricLock,
+    verifyBiometricUnlock,
+    lockAppNow,
+    usePasswordFallbackFromBiometric,
     resetApp
 });
 
@@ -313,6 +324,7 @@ async function init() {
     if (isPublicReceipt) return;
 
     checkAuthState();
+    initBiometricGuard();
     buildTabs();
     decorateCardHeaders();
     bindForms();

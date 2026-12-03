@@ -1512,6 +1512,94 @@ canvas {
     font-size: 0.84rem;
 }
 
+/* ─── Tela de Desbloqueio Biométrico (Impressão Digital) ─── */
+.bio-lock-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: linear-gradient(155deg, #0f2417 0%, #163a24 55%, #1b5e36 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.bio-lock-card {
+    width: 100%;
+    max-width: 360px;
+    background: #ffffff;
+    border-radius: 22px;
+    padding: 30px 24px 24px;
+    text-align: center;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.bio-lock-logo {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    object-fit: contain;
+    border: 2px solid var(--green-soft);
+    padding: 3px;
+    background: #ffffff;
+}
+
+.bio-lock-title {
+    margin: 2px 0 0;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--ink);
+}
+
+.bio-lock-user {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--green);
+    background: var(--green-soft);
+    padding: 4px 12px;
+    border-radius: 999px;
+}
+
+.bio-fingerprint-ring {
+    width: 82px;
+    height: 82px;
+    border-radius: 50%;
+    background: var(--green-soft);
+    border: 2px solid rgba(27, 122, 67, 0.3);
+    color: var(--green);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2.4rem;
+    margin: 10px 0 4px;
+    cursor: pointer;
+    box-shadow: 0 0 0 8px rgba(27, 122, 67, 0.08);
+    transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.bio-fingerprint-ring:hover {
+    transform: scale(1.05);
+    background: #d1fae5;
+}
+
+.bio-lock-msg {
+    margin: 0 0 8px;
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.bio-lock-fallback {
+    margin-top: 6px;
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 700;
+}
+
 /* ─── Checkboxes de Forma de Pagamento (Pix / Dinheiro) ─── */
 .payment-methods-box {
     display: flex;
