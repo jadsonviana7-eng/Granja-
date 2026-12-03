@@ -205,7 +205,8 @@ export async function loadFromSupabase() {
         // Coletas de produção (e descartes de estoque)
         if (!resColetas.error && resColetas.data) {
             db.coletas = resColetas.data.map(c => {
-                let tipo = c.tipo_ovo;
+                const rawTipoCol = String(c.tipo_ovo || "");
+                let tipo = rawTipoCol.includes("#") ? rawTipoCol.split("#")[0] : rawTipoCol;
                 if (!tipo && c.observacoes && c.observacoes.includes("Tipo:")) {
                     const match = c.observacoes.match(/Tipo:\s*([A-Za-zÀ-ÿ]+)/);
                     if (match) tipo = match[1];
@@ -213,7 +214,8 @@ export async function loadFromSupabase() {
                 const bons = Number(c.quantidade_ovos_bons) || 0;
                 const quebrados = Number(c.quantidade_ovos_quebrados) || 0;
                 const obs = String(c.observacoes || "");
-                const isDescarte = bons < 0 || obs.startsWith("DESCARTE:");
+                const isConsumoProprio = obs.startsWith("CONSUMO:") || rawTipoCol.includes("#CONSUMO#");
+                const isDescarte = bons < 0 || obs.startsWith("DESCARTE:") || rawTipoCol.includes("#DESCARTE#") || isConsumoProprio;
                 return normalizeColeta({
                     id: c.id,
                     data: c.data_coleta,
@@ -222,7 +224,8 @@ export async function loadFromSupabase() {
                     perda: quebrados,
                     liquido: bons,
                     observacoes: obs,
-                    isDescarte
+                    isDescarte,
+                    isConsumoProprio
                 });
             });
         }

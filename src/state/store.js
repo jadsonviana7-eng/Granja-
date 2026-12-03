@@ -89,8 +89,11 @@ export function normalizeProduto(produto) {
 
 export function normalizeColeta(coleta) {
     const obs = String(coleta.observacoes || "");
+    const rawTipo = String(coleta.tipo || "Grande");
+    const cleanTipo = rawTipo.includes("#") ? rawTipo.split("#")[0] : rawTipo;
     const rawLiquido = coleta.liquido !== undefined ? Number(coleta.liquido) : null;
-    const isDescarte = Boolean(coleta.isDescarte) || (rawLiquido !== null && rawLiquido < 0) || obs.startsWith("DESCARTE:");
+    const isConsumoProprio = Boolean(coleta.isConsumoProprio) || obs.startsWith("CONSUMO:") || rawTipo.includes("#CONSUMO#");
+    const isDescarte = Boolean(coleta.isDescarte) || isConsumoProprio || (rawLiquido !== null && rawLiquido < 0) || obs.startsWith("DESCARTE:") || rawTipo.includes("#DESCARTE#");
     const bruto = isDescarte ? 0 : (Number(coleta.bruto ?? coleta.coletados ?? coleta.coletado ?? 0) || 0);
     const perda = Number(coleta.perda ?? coleta.perdas ?? 0) || 0;
     const liquido = rawLiquido !== null ? rawLiquido : (bruto - perda);
@@ -99,12 +102,13 @@ export function normalizeColeta(coleta) {
         ...coleta,
         id: coleta.id || Date.now() + Math.random(),
         data: dateToISO(coleta.data) || getTodayISO(),
-        tipo: normalizeEggType(coleta.tipo || "Grande"),
+        tipo: normalizeEggType(cleanTipo || "Grande"),
         bruto,
         perda,
         liquido,
         observacoes: obs,
-        isDescarte
+        isDescarte,
+        isConsumoProprio
     };
 }
 

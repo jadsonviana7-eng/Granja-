@@ -92,6 +92,15 @@ export function switchSubConfig(id, btn) {
     btn?.classList.add('active');
 }
 
+export function switchSubProducao(id, btn) {
+    document.querySelectorAll('#page-producao .prod-sub-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('#page-producao .producao-sub-tab').forEach(b => b.classList.remove('active'));
+
+    document.querySelectorAll(`#page-producao [data-prod-pane="${id}"]`).forEach(p => p.classList.add('active'));
+    document.querySelectorAll(`#page-producao .producao-sub-tab[data-target="${id}"]`).forEach(el => el.classList.add('active'));
+    btn?.classList.add('active');
+}
+
 export function renderSubTabsIcons() {
     document.querySelectorAll('.sub-tab').forEach(btn => {
         if (btn.dataset.iconRendered) return;

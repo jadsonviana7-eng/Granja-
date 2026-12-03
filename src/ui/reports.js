@@ -274,7 +274,7 @@ export async function requestSelfHostedPairingCode() {
             codeBox.innerHTML = `Código: <span style="user-select:all;">${esc(data.code)}</span><div style="font-size:0.75rem; font-weight:600; letter-spacing:0; margin-top:4px; color:#047857;">No WhatsApp → Aparelhos Conectados → Conectar com número de telefone → Digite o código acima</div>`;
         }
         if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(String(data.code).replace("-", "")).catch(() => {});
+            navigator.clipboard.writeText(String(data.code).replace("-", "")).catch(() => { });
         }
         toast(`Código ${data.code} gerado e copiado!`);
     } catch (err) {
@@ -577,7 +577,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
         ? resolvedItems.map(it => {
             const pCad = (db.produtos || []).find(
                 p => (it.produtoId && String(p.id) === String(it.produtoId)) ||
-                     String(p.nome || "").trim().toLowerCase() === String(it.nome || "").trim().toLowerCase()
+                    String(p.nome || "").trim().toLowerCase() === String(it.nome || "").trim().toLowerCase()
             );
             const q = Number(it.qtd) || 1;
             const vu = Number(it.valorUnitario) || 0;
@@ -697,7 +697,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
 
             <div class="inv-parties-grid">
                 <div class="inv-party-card">
-                    <div class="inv-section-label">DADOS DO CLIENTE / DESTINATÁRIO</div>
+                    <div class="inv-section-label">DADOS DO CLIENTE / CIÁRIO</div>
                     <div class="inv-client-name">${esc(clienteNome)}</div>
                     <div class="inv-client-details">
                         <span><strong>Telefone:</strong> ${esc(clienteCad?.telefone || "Não informado")}</span>
@@ -1455,7 +1455,7 @@ export function renderReceiptPreview() {
     const clienteNome = sale.cliente || "Consumidor Geral";
     const clienteCad = (state.db.clientes || []).find(
         c => (sale.cliente_id && String(c.id) === String(sale.cliente_id)) ||
-             String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
+            String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
     const btnZap = document.getElementById("btnSendReceiptWhatsapp");
     if (btnZap) {
@@ -1487,12 +1487,12 @@ async function checkIsWhatsappApiReady() {
             const data = await res.json();
             if (data && data.connected) return true;
         }
-    } catch (_) {}
+    } catch (_) { }
 
     try {
         const bridge = await readSupabaseWhatsappBridgeStatus();
         if (bridge && bridge.connected) return true;
-    } catch (_) {}
+    } catch (_) { }
 
     return false;
 }
@@ -1891,7 +1891,7 @@ export async function autoSendNewSaleReceiptWhatsApp(sale, alertasInsumos = []) 
     const clienteNome = sale.cliente || "Consumidor Geral";
     const clienteCad = (db.clientes || []).find(
         c => (sale.cliente_id && String(c.id) === String(sale.cliente_id)) ||
-             String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
+            String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
     const rawPhone = clienteCad?.telefone || "";
@@ -1971,7 +1971,7 @@ export async function autoSendPaidReceiptWhatsApp(sale) {
     const clienteNome = sale.cliente || "Consumidor Geral";
     const clienteCad = (db.clientes || []).find(
         c => (sale.cliente_id && String(c.id) === String(sale.cliente_id)) ||
-             String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
+            String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
     const rawPhone = clienteCad?.telefone || "";
@@ -2045,7 +2045,7 @@ export async function sendSaleReceiptWhatsApp() {
     const clienteNome = sale.cliente || "Consumidor Geral";
     const clienteCad = (db.clientes || []).find(
         c => (sale.cliente_id && String(c.id) === String(sale.cliente_id)) ||
-             String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
+            String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
     const nomeEmpresa = emp.nome || DEFAULT_EMPRESA.nome;
@@ -2130,7 +2130,7 @@ export async function sendSaleReceiptWhatsApp() {
     if (hasReadyCache && navigator.canShare && navigator.canShare({ files: [cachedReceiptPdf.pdfFile] })) {
         try {
             if (clienteCad?.telefone && navigator.clipboard?.writeText) {
-                navigator.clipboard.writeText(clienteCad.telefone.replace(/\D/g, "")).catch(() => {});
+                navigator.clipboard.writeText(clienteCad.telefone.replace(/\D/g, "")).catch(() => { });
             }
             await navigator.share({
                 files: [cachedReceiptPdf.pdfFile],
@@ -2468,8 +2468,8 @@ export function showFinancialReport() {
                 <td style="padding: 10px; border-bottom: 1px solid #eee;">
                     ${esc(statusAtual || "pago").toUpperCase()}
                     ${(statusAtual === "pago" && h.dataPagamento)
-                        ? `<div style="font-size: 0.7rem; color: var(--muted); font-weight: normal;">pago em ${formatarDataBR(h.dataPagamento)}</div>`
-                        : ""}
+                ? `<div style="font-size: 0.7rem; color: var(--muted); font-weight: normal;">pago em ${formatarDataBR(h.dataPagamento)}</div>`
+                : ""}
                 </td>
             </tr>
         `;
@@ -2542,20 +2542,88 @@ export function showProductionReport() {
     const mesFiltro = dataPeriodoColeta.getMonth();
     const nomeMes = NOMES_MESES[mesFiltro];
 
+    const normalizeTipo = (t) => (t === "Médio" ? "Medio" : (t || "Grande"));
+
+    const isBaixaRegistro = (c) => {
+        const obs = String(c.observacoes || "");
+        return Boolean(c.isDescarte) || Boolean(c.isConsumoProprio) || (Number(c.liquido) || 0) < 0 || obs.startsWith("DESCARTE:") || obs.startsWith("CONSUMO:");
+    };
+
     const coletasMes = db.coletas
         .filter(c => {
             const iso = dateToISO(c.data);
-            if (!iso) return false;
-            if (c.isDescarte || (Number(c.liquido) || 0) < 0) return false;
+            if (!iso || isBaixaRegistro(c)) return false;
             const [ano, mes] = iso.split("-").map(Number);
             return ano === anoFiltro && mes === (mesFiltro + 1);
         })
         .sort((a, b) => dateToISO(a.data).localeCompare(dateToISO(b.data)));
 
+    const baixasMes = db.coletas
+        .filter(c => {
+            const iso = dateToISO(c.data);
+            if (!iso || !isBaixaRegistro(c)) return false;
+            const [ano, mes] = iso.split("-").map(Number);
+            return ano === anoFiltro && mes === (mesFiltro + 1);
+        })
+        .sort((a, b) => dateToISO(a.data).localeCompare(dateToISO(b.data)));
+
+    const descartesPorTipo = {};
+    const consumoPorTipo = {};
+    const baixasPorMotivoMap = {};
+    let totalDescartadoEstoque = 0;
+    let totalConsumoProprio = 0;
+
+    baixasMes.forEach(d => {
+        const qtd = Math.abs(Number(d.liquido) || Number(d.perda) || 0);
+        if (qtd <= 0) return;
+        const obs = String(d.observacoes || "");
+        const isConsumo = Boolean(d.isConsumoProprio) || obs.startsWith("CONSUMO:");
+        const categoria = isConsumo ? "CONSUMO" : "DESCARTE";
+        const tipo = normalizeTipo(d.tipo);
+        const textoSemPrefixo = obs
+            .replace(/^(DESCARTE|CONSUMO):\s*/i, "")
+            .replace(/\s*\|\s*Tipo:.*$/i, "")
+            .trim();
+        const extraMatch = textoSemPrefixo.match(/\s*·\s*(Origem|ciário):\s*(.+)$/i);
+        const motivoLimpo = (extraMatch ? textoSemPrefixo.slice(0, extraMatch.index).trim() : textoSemPrefixo)
+            || (isConsumo ? "Consumo da família" : "Ovos estragados");
+        const detalheOrigemDest = extraMatch ? `${extraMatch[1]}: ${extraMatch[2].trim()}` : "";
+        const motivoKey = `${categoria}::${motivoLimpo.toLowerCase()}`;
+
+        if (isConsumo) {
+            totalConsumoProprio += qtd;
+            consumoPorTipo[tipo] = (consumoPorTipo[tipo] || 0) + qtd;
+        } else {
+            totalDescartadoEstoque += qtd;
+            descartesPorTipo[tipo] = (descartesPorTipo[tipo] || 0) + qtd;
+        }
+
+        if (!baixasPorMotivoMap[motivoKey]) {
+            baixasPorMotivoMap[motivoKey] = {
+                categoria,
+                motivo: motivoLimpo,
+                qtd: 0,
+                ocorrencias: 0,
+                tipos: {},
+                detalhes: {}
+            };
+        }
+        baixasPorMotivoMap[motivoKey].qtd += qtd;
+        baixasPorMotivoMap[motivoKey].ocorrencias += 1;
+        baixasPorMotivoMap[motivoKey].tipos[tipo] = (baixasPorMotivoMap[motivoKey].tipos[tipo] || 0) + qtd;
+        if (detalheOrigemDest) {
+            baixasPorMotivoMap[motivoKey].detalhes[detalheOrigemDest] = (baixasPorMotivoMap[motivoKey].detalhes[detalheOrigemDest] || 0) + qtd;
+        }
+    });
+
+    const totalBaixasEstoque = totalDescartadoEstoque + totalConsumoProprio;
     const totalBruto = coletasMes.reduce((acc, c) => acc + (c.bruto || 0), 0);
-    const totalPerda = coletasMes.reduce((acc, c) => acc + (c.perda || 0), 0);
-    const totalLiquido = coletasMes.reduce((acc, c) => acc + (c.liquido || 0), 0);
-    const taxaPerda = totalBruto > 0 ? ((totalPerda / totalBruto) * 100).toFixed(1) : "0.0";
+    const totalPerdaColeta = coletasMes.reduce((acc, c) => acc + (c.perda || 0), 0);
+    const totalLiquidoColeta = coletasMes.reduce((acc, c) => acc + (c.liquido || 0), 0);
+    const totalLiquido = Math.max(0, totalLiquidoColeta - totalBaixasEstoque);
+    // Taxa de perda considera apenas perdas reais (coleta + descartes), sem inflar com consumo próprio
+    const totalPerdaReal = totalPerdaColeta + totalDescartadoEstoque;
+    const taxaPerda = totalBruto > 0 ? ((totalPerdaReal / totalBruto) * 100).toFixed(1) : "0.0";
 
     const diasUnicos = new Set(coletasMes.map(c => dateToISO(c.data)));
     const diasComColeta = diasUnicos.size;
@@ -2563,6 +2631,11 @@ export function showProductionReport() {
 
     const periodLabel = document.getElementById("prodReportPeriodText");
     if (periodLabel) periodLabel.textContent = `Mês de Referência: ${nomeMes} de ${anoFiltro}`;
+
+    const subAptosParts = [];
+    if (totalDescartadoEstoque > 0) subAptosParts.push(`-${totalDescartadoEstoque} desc.`);
+    if (totalConsumoProprio > 0) subAptosParts.push(`-${totalConsumoProprio} cons.`);
+    const subAptosText = subAptosParts.length > 0 ? `aptos (${subAptosParts.join(" · ")})` : "aptos para venda";
 
     const kpisHtml = `
         <div class="card" style="margin: 0; padding: 12px; background: var(--surface-2); text-align: center; border: 1px solid var(--line);">
@@ -2573,24 +2646,57 @@ export function showProductionReport() {
         <div class="card" style="margin: 0; padding: 12px; background: #ecfdf5; text-align: center; border: 1px solid #a7f3d0;">
             <small style="color: var(--green); font-weight: bold; text-transform: uppercase; font-size: 0.7rem;">Ovos Líquidos</small>
             <b style="font-size: 1.3rem; color: var(--green); display: block; margin-top: 4px;">${totalLiquido.toLocaleString('pt-BR')}</b>
-            <span style="font-size: 0.72rem; color: #059669;">aptos para venda</span>
+            <span style="font-size: 0.72rem; color: #059669;">${subAptosText}</span>
         </div>
         <div class="card" style="margin: 0; padding: 12px; background: #fef2f2; text-align: center; border: 1px solid #fecaca;">
-            <small style="color: var(--red); font-weight: bold; text-transform: uppercase; font-size: 0.7rem;">Perdas / Quebras</small>
-            <b style="font-size: 1.3rem; color: var(--red); display: block; margin-top: 4px;">${totalPerda.toLocaleString('pt-BR')}</b>
-            <span style="font-size: 0.72rem; color: var(--red);">${taxaPerda}% de descarte</span>
+            <small style="color: var(--red); font-weight: bold; text-transform: uppercase; font-size: 0.7rem;">Perdas / Descartes</small>
+            <b style="font-size: 1.3rem; color: var(--red); display: block; margin-top: 4px;">${totalPerdaReal.toLocaleString('pt-BR')}</b>
+            <span style="font-size: 0.72rem; color: var(--red);">${totalDescartadoEstoque > 0 ? `${totalPerdaColeta} coleta · ${totalDescartadoEstoque} desc. (${taxaPerda}%)` : `${taxaPerda}% de perda`}</span>
         </div>
+        ${totalConsumoProprio > 0 ? `
+        <div class="card" style="margin: 0; padding: 12px; background: #fffbeb; text-align: center; border: 1px solid #fde68a;">
+            <small style="color: #b45309; font-weight: bold; text-transform: uppercase; font-size: 0.7rem;">Consumo Próprio</small>
+            <b style="font-size: 1.3rem; color: #b45309; display: block; margin-top: 4px;">${totalConsumoProprio.toLocaleString('pt-BR')}</b>
+            <span style="font-size: 0.72rem; color: #92400e;">retiradas não comerciais</span>
+        </div>` : `
         <div class="card" style="margin: 0; padding: 12px; background: #eff6ff; text-align: center; border: 1px solid #bfdbfe;">
             <small style="color: var(--blue); font-weight: bold; text-transform: uppercase; font-size: 0.7rem;">Média Diária</small>
             <b style="font-size: 1.3rem; color: var(--blue); display: block; margin-top: 4px;">${mediaDiaria}</b>
             <span style="font-size: 0.72rem; color: var(--blue);">ovos / dia (${diasComColeta} dias)</span>
-        </div>
+        </div>`}
     `;
     const kpisEl = document.getElementById("prodReportKPIs");
     if (kpisEl) kpisEl.innerHTML = kpisHtml;
 
-    const prods30 = db.produtos.filter(p => Number(p.ovosPorItem) === 30);
-    const prods12 = db.produtos.filter(p => Number(p.ovosPorItem) === 12);
+    const tiposMap = {};
+    coletasMes.forEach(c => {
+        const tipo = normalizeTipo(c.tipo);
+        if (!tiposMap[tipo]) {
+            tiposMap[tipo] = { bruto: 0, perda: 0, liquido: 0, descarte: 0, consumo: 0, liquidoApto: 0 };
+        }
+        tiposMap[tipo].bruto += (c.bruto || 0);
+        tiposMap[tipo].perda += (c.perda || 0);
+        tiposMap[tipo].liquido += (c.liquido || 0);
+    });
+
+    Object.keys(tiposMap).forEach(tipo => {
+        const desc = descartesPorTipo[tipo] || 0;
+        const cons = consumoPorTipo[tipo] || 0;
+        tiposMap[tipo].descarte = desc;
+        tiposMap[tipo].consumo = cons;
+        tiposMap[tipo].liquidoApto = Math.max(0, tiposMap[tipo].liquido - desc - cons);
+    });
+
+    const isTipoOvoAtivoNoPeriodo = (tipoRaw) => {
+        const tipo = normalizeTipo(tipoRaw);
+        return (Number(tiposMap[tipo]?.liquidoApto) || 0) > 0;
+    };
+
+    const produtosOvosAtivos = db.produtos.filter(p => Number(p.ovosPorItem) > 0 && isTipoOvoAtivoNoPeriodo(p.tipoOvo));
+    const prods30Ativos = produtosOvosAtivos.filter(p => Number(p.ovosPorItem) === 30);
+    const prods12Ativos = produtosOvosAtivos.filter(p => Number(p.ovosPorItem) === 12);
+    const prods30 = prods30Ativos.length > 0 ? prods30Ativos : db.produtos.filter(p => Number(p.ovosPorItem) === 30);
+    const prods12 = prods12Ativos.length > 0 ? prods12Ativos : db.produtos.filter(p => Number(p.ovosPorItem) === 12);
 
     const preco30 = prods30.length > 0 ? prods30[0].preco : 0;
     const preco12 = prods12.length > 0 ? prods12[0].preco : 0;
@@ -2657,15 +2763,16 @@ export function showProductionReport() {
 
     const prodsTableBody = document.getElementById("prodReportProductsBody");
     if (prodsTableBody) {
-        const produtosOvos = db.produtos.filter(p => Number(p.ovosPorItem) > 0);
-        if (produtosOvos.length === 0) {
-            prodsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:var(--muted);">Nenhum produto de ovos cadastrado na aba Dados.</td></tr>';
+        if (produtosOvosAtivos.length === 0) {
+            prodsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:15px; color:var(--muted);">Nenhum produto com ovos em estoque ou produzidos neste período.</td></tr>';
         } else {
-            prodsTableBody.innerHTML = produtosOvos.map((p, idx) => {
+            prodsTableBody.innerHTML = produtosOvosAtivos.map((p, idx) => {
                 const ovosItem = Number(p.ovosPorItem) || 0;
-                const qtdEquiv = ovosItem > 0 ? (totalLiquido / ovosItem) : 0;
-                const qtdInt = ovosItem > 0 ? Math.floor(totalLiquido / ovosItem) : 0;
-                const sobra = ovosItem > 0 ? (totalLiquido % ovosItem) : 0;
+                const tipoNorm = normalizeTipo(p.tipoOvo);
+                const ovosBase = Number(tiposMap[tipoNorm]?.liquidoApto) || 0;
+                const qtdEquiv = ovosItem > 0 ? (ovosBase / ovosItem) : 0;
+                const qtdInt = ovosItem > 0 ? Math.floor(ovosBase / ovosItem) : 0;
+                const sobra = ovosItem > 0 ? (ovosBase % ovosItem) : 0;
                 const valorEst = qtdEquiv * (Number(p.preco) || 0);
                 const rowBg = idx % 2 === 1 ? "#f9fafb" : "#ffffff";
 
@@ -2687,17 +2794,6 @@ export function showProductionReport() {
         }
     }
 
-    const tiposMap = {};
-    coletasMes.forEach(c => {
-        const tipo = c.tipo || "Grande";
-        if (!tiposMap[tipo]) {
-            tiposMap[tipo] = { bruto: 0, perda: 0, liquido: 0 };
-        }
-        tiposMap[tipo].bruto += (c.bruto || 0);
-        tiposMap[tipo].perda += (c.perda || 0);
-        tiposMap[tipo].liquido += (c.liquido || 0);
-    });
-
     const tiposKeys = Object.keys(tiposMap);
     const typeSection = document.getElementById("prodReportTypeSection");
     const typeContent = document.getElementById("prodReportTypeContent");
@@ -2708,17 +2804,18 @@ export function showProductionReport() {
             typeContent.innerHTML = `
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
                     ${tiposKeys.map(tipo => {
-                        const dadosTipo = tiposMap[tipo];
-                        const band30 = (dadosTipo.liquido / 30).toFixed(1);
-                        const band12 = (dadosTipo.liquido / 12).toFixed(1);
-                        return `
+                const dadosTipo = tiposMap[tipo];
+                const ovosAptos = dadosTipo.liquidoApto ?? dadosTipo.liquido;
+                const band30 = (ovosAptos / 30).toFixed(1);
+                const band12 = (ovosAptos / 12).toFixed(1);
+                return `
                             <div class="card" style="margin:0; padding: 12px; background: var(--surface-2); border: 1px solid var(--line);">
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 6px;">
                                     <b style="color: var(--ink); font-size: 1rem;">Ovos ${esc(tipo)}</b>
-                                    <span class="badge blue" style="font-size:0.7rem;">${dadosTipo.liquido.toLocaleString('pt-BR')} ovos</span>
+                                    <span class="badge blue" style="font-size:0.7rem;">${ovosAptos.toLocaleString('pt-BR')} ovos</span>
                                 </div>
                                 <div style="font-size: 0.75rem; color: var(--muted); margin-bottom: 6px;">
-                                    Coletados: ${dadosTipo.bruto} · Perdas: ${dadosTipo.perda}
+                                    Coletados: ${dadosTipo.bruto} · Perdas: ${dadosTipo.perda}${dadosTipo.descarte > 0 ? ` · <span style="color:var(--red); font-weight:700;">Descartes: -${dadosTipo.descarte}</span>` : ""}${dadosTipo.consumo > 0 ? ` · <span style="color:#b45309; font-weight:700;">Consumo: -${dadosTipo.consumo}</span>` : ""}
                                 </div>
                                 <div style="font-size: 0.8rem; border-top: 1px dashed var(--line); padding-top: 6px; display: flex; justify-content: space-between;">
                                     <span>Bandejas 30: <b>${band30}</b></span>
@@ -2726,11 +2823,61 @@ export function showProductionReport() {
                                 </div>
                             </div>
                         `;
-                    }).join("")}
+            }).join("")}
                 </div>
             `;
         } else {
             typeSection.style.display = "none";
+        }
+    }
+
+    const discardsSection = document.getElementById("prodReportDiscardsSection");
+    const discardsBody = document.getElementById("prodReportDiscardsBody");
+    const discardsTotalEl = document.getElementById("prodReportDiscardsTotal");
+    const motivosOrdenados = Object.values(baixasPorMotivoMap).sort((a, b) => {
+        if (a.categoria !== b.categoria) return a.categoria === "DESCARTE" ? -1 : 1;
+        return b.qtd - a.qtd;
+    });
+
+    if (discardsSection && discardsBody) {
+        if (motivosOrdenados.length > 0) {
+            discardsSection.style.display = "block";
+            if (discardsTotalEl) {
+                discardsTotalEl.textContent = `-${totalBaixasEstoque.toLocaleString("pt-BR")} ovos (${baixasMes.length} ${baixasMes.length === 1 ? "registro" : "registros"})`;
+            }
+            discardsBody.innerHTML = motivosOrdenados.map((item, idx) => {
+                const isConsumo = item.categoria === "CONSUMO";
+                const tiposResumo = Object.entries(item.tipos)
+                    .map(([t, q]) => `${t === "Medio" ? "Médio" : t}: ${q}`)
+                    .join(" · ");
+                const perc = totalBaixasEstoque > 0 ? ((item.qtd / totalBaixasEstoque) * 100).toFixed(0) : "0";
+                const rowBg = idx % 2 === 1 ? "#f8fafc" : "#ffffff";
+                const badgeClass = isConsumo ? "amber" : "red";
+                const badgeLabel = isConsumo ? "CONSUMO PRÓPRIO" : "DESCARTE";
+                const qtyColor = isConsumo ? "#b45309" : "var(--red)";
+                const detalhesList = Object.entries(item.detalhes || {})
+                    .map(([det, q]) => `${det} (${q})`)
+                    .join(" · ");
+                return `
+                    <tr style="background: ${rowBg};">
+                        <td style="padding: 9px 10px; border: 1px solid var(--line); text-align: center;">
+                            <span class="badge ${badgeClass}" style="font-size:0.65rem; white-space:nowrap;">${badgeLabel}</span>
+                        </td>
+                        <td style="padding: 9px 10px; border: 1px solid var(--line); font-weight: 700; color: var(--ink);">
+                            ${esc(item.motivo)}
+                            ${detalhesList ? `<div style="font-size:0.74rem; font-weight:600; color:var(--muted); margin-top:2px;">${esc(detalhesList)}</div>` : ""}
+                        </td>
+                        <td style="padding: 9px 10px; border: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 0.8rem;">${esc(tiposResumo)}</td>
+                        <td style="padding: 9px 10px; border: 1px solid var(--line); text-align: center;">${item.ocorrencias}</td>
+                        <td style="padding: 9px 10px; border: 1px solid var(--line); text-align: right; font-weight: 800; color: ${qtyColor};">
+                            -${item.qtd.toLocaleString("pt-BR")} ovos <small style="color:var(--muted); font-weight:600;">(${perc}%)</small>
+                        </td>
+                    </tr>
+                `;
+            }).join("");
+        } else {
+            discardsSection.style.display = "none";
+            discardsBody.innerHTML = "";
         }
     }
 
@@ -2775,9 +2922,12 @@ export function printProductionReport() {
     const title = `Relatório de Produção - ${nomeMes} de ${anoFiltro} - Granja Rancho do Viana`;
 
     const kpisHtml = document.getElementById("prodReportKPIs")?.innerHTML || "";
-    const tables = document.querySelectorAll("#productionReportModal table");
-    const productsTable = tables[0]?.outerHTML || "";
-    const dailyTable = tables[1]?.outerHTML || "";
+    const productsTable = document.getElementById("prodReportProductsBody")?.closest("table")?.outerHTML || "";
+    const discardsSectionEl = document.getElementById("prodReportDiscardsSection");
+    const discardsTable = (discardsSectionEl && discardsSectionEl.style.display !== "none")
+        ? (document.getElementById("prodReportDiscardsTable")?.outerHTML || "")
+        : "";
+    const dailyTable = document.getElementById("prodReportDailyBody")?.closest("table")?.outerHTML || "";
 
     const win = window.open("", "_blank");
     win.document.write(`
@@ -2814,6 +2964,8 @@ export function printProductionReport() {
 
             <div class="section-title">Projeção por Produtos Cadastrados (Aba Dados)</div>
             ${productsTable}
+
+            ${discardsTable ? `<div class="section-title">Baixas de Estoque (Descartes e Consumo Próprio)</div>${discardsTable}` : ""}
 
             <div class="section-title">Histórico de Coletas Diárias</div>
             ${dailyTable}
