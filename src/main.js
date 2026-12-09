@@ -140,7 +140,8 @@ import {
     switchSubProducao,
     renderSubTabsIcons,
     decorateCardHeaders,
-    setupPwaInstallButton
+    setupPwaInstallButton,
+    setupSubTabSwipeNavigation
 } from './ui/navigation.js';
 import { setDefaultDates, setupCurrencyMasks, setupPhoneMasks } from './utils/formatters.js';
 import { renderSystemLogs, exportarLogsCSV } from './services/logger.js';
@@ -335,6 +336,7 @@ async function init() {
     decorateCardHeaders();
     bindForms();
     setupPwaInstallButton();
+    setupSubTabSwipeNavigation();
     setDefaultDates();
     await processarConsumoRacao();
     render();

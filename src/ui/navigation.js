@@ -205,3 +205,107 @@ export function showPage(id) {
     }
 }
 
+export function setupSubTabSwipeNavigation() {
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchStartTime = 0;
+    let swipeIgnored = false;
+
+    const SUB_TAB_CONFIGS = [
+        { pageId: "page-producao", tabSelector: "#page-producao .producao-sub-tab", paneSelector: "#page-producao .prod-sub-pane.active" },
+        { pageId: "page-cadastro", tabSelector: "#page-cadastro .sub-tab", paneSelector: "#page-cadastro .sub-page-cadastro.active" },
+        { pageId: "page-configuracoes", tabSelector: "#page-configuracoes .config-sub-tab", paneSelector: "#page-configuracoes .sub-page-config.active" }
+    ];
+
+    function hasOpenOverlay() {
+        const overlays = document.querySelectorAll(".modal-overlay, #biometric-lock-screen, #auth-screen");
+        for (const el of overlays) {
+            if (getComputedStyle(el).display !== "none") return true;
+        }
+        return false;
+    }
+
+    function isInteractiveOrHorizontallyScrollable(target) {
+        if (!target || !(target instanceof Element)) return false;
+        if (target.closest("input, textarea, select, canvas, table, .flatpickr-calendar")) return true;
+
+        let cur = target;
+        while (cur && cur !== document.body) {
+            const style = getComputedStyle(cur);
+            const overflowX = style.overflowX;
+            if ((overflowX === "auto" || overflowX === "scroll") && cur.scrollWidth > cur.clientWidth + 4) {
+                return true;
+            }
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+
+    document.addEventListener("touchstart", (e) => {
+        swipeIgnored = false;
+        if (window.innerWidth > 820 || e.touches.length !== 1 || hasOpenOverlay()) {
+            swipeIgnored = true;
+            return;
+        }
+
+        const touch = e.touches[0];
+        // Ignora bordas laterais para não conflitar com o gesto "Voltar" do Android/iOS
+        if (touch.clientX < 28 || touch.clientX > window.innerWidth - 28) {
+            swipeIgnored = true;
+            return;
+        }
+
+        if (isInteractiveOrHorizontallyScrollable(e.target)) {
+            swipeIgnored = true;
+            return;
+        }
+
+        touchStartX = touch.clientX;
+        touchStartY = touch.clientY;
+        touchStartTime = Date.now();
+    }, { passive: true });
+
+    document.addEventListener("touchend", (e) => {
+        if (swipeIgnored || !e.changedTouches || e.changedTouches.length !== 1) return;
+
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - touchStartX;
+        const dy = touch.clientY - touchStartY;
+        const elapsed = Date.now() - touchStartTime;
+
+        // Exige gesto claramente horizontal e rápido
+        if (elapsed > 650 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+            return;
+        }
+
+        const activeConfig = SUB_TAB_CONFIGS.find(cfg => {
+            const page = document.getElementById(cfg.pageId);
+            return page && page.classList.contains("active");
+        });
+        if (!activeConfig) return;
+
+        const visibleTabs = Array.from(document.querySelectorAll(activeConfig.tabSelector))
+            .filter(btn => getComputedStyle(btn).display !== "none");
+        if (visibleTabs.length < 2) return;
+
+        const currentIndex = visibleTabs.findIndex(btn => btn.classList.contains("active"));
+        if (currentIndex === -1) return;
+
+        const direction = dx < 0 ? 1 : -1; // Esquerda = próxima aba, Direita = aba anterior
+        const nextIndex = currentIndex + direction;
+        if (nextIndex < 0 || nextIndex >= visibleTabs.length) return;
+
+        visibleTabs[nextIndex].click();
+
+        // Aplica feedback direcional suave no painel recém-ativado
+        const activePane = document.querySelector(activeConfig.paneSelector);
+        if (activePane) {
+            const animClass = direction > 0 ? "swipe-in-from-right" : "swipe-in-from-left";
+            activePane.classList.remove("swipe-in-from-right", "swipe-in-from-left");
+            void activePane.offsetWidth;
+            activePane.classList.add(animClass);
+            setTimeout(() => activePane.classList.remove(animClass), 260);
+        }
+    }, { passive: true });
+}
+

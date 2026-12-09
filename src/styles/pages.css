@@ -1200,6 +1200,36 @@ canvas {
     }
 }
 
+@keyframes swipeInFromRight {
+    from {
+        opacity: 0.35;
+        transform: translateX(22px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes swipeInFromLeft {
+    from {
+        opacity: 0.35;
+        transform: translateX(-22px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.swipe-in-from-right {
+    animation: swipeInFromRight 0.22s ease-out !important;
+}
+
+.swipe-in-from-left {
+    animation: swipeInFromLeft 0.22s ease-out !important;
+}
+
 .insumo-comp-qty {
     background: #ffffff !important;
     border: 1.5px solid var(--green) !important;
