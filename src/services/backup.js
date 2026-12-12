@@ -148,7 +148,13 @@ CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- 4. Políticas RLS (Acesso para usuários autenticados + ponte do WhatsApp em granja_data)
+-- 4. Permissões de Schema/Tabelas e Políticas RLS
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated, service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE ON public.granja_data TO anon;
+GRANT SELECT ON public.empresa TO anon;
+
 DO $$
 DECLARE
     tbl TEXT;
@@ -161,7 +167,7 @@ BEGIN
     END LOOP;
 END $$;
 
--- Permite que o servidor WhatsApp no Render acesse a ponte em granja_data e dados de empresa/plantel
+-- Permite que o servidor WhatsApp no Render acesse a ponte em granja_data e dados de empresa
 DROP POLICY IF EXISTS "allow_anon_granja_data" ON public.granja_data;
 CREATE POLICY "allow_anon_granja_data" ON public.granja_data FOR ALL TO anon USING (true) WITH CHECK (true);
 

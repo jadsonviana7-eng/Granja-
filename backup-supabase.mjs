@@ -7,12 +7,12 @@ import { collectAllTablesSnapshot, buildMigrationSql } from "./src/services/back
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://kbmvwzzdisvefkseztua.supabase.co";
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://qvwbnxlwndkvokxgdppo.supabase.co";
 // Para ignorar políticas RLS na exportação via terminal, defina SUPABASE_SERVICE_ROLE_KEY
 // ou passe LOGIN_EMAIL / LOGIN_PASSWORD para autenticar como administrador.
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
     || process.env.VITE_SUPABASE_ANON_KEY
-    || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtibXZ3enpkaXN2ZWZrc2V6dHVhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExNDg1NzEsImV4cCI6MjA5NjcyNDU3MX0.9PQuzAC_oxsjM5MnWw_f9a_9B-WpgfWe2IPhogiRGnQ";
+    || "sb_publishable_vxz5yhIF7QuXRQi58PAhIQ_KhWn71U1";
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 

@@ -18,8 +18,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.WA_PORT || process.env.PORT || 3001);
 const AUTH_DIR = path.join(__dirname, "whatsapp_auth_session");
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://kbmvwzzdisvefkseztua.supabase.co";
-const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtibXZ3enpkaXN2ZWZrc2V6dHVhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExNDg1NzEsImV4cCI6MjA5NjcyNDU3MX0.9PQuzAC_oxsjM5MnWw_f9a_9B-WpgfWe2IPhogiRGnQ";
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://qvwbnxlwndkvokxgdppo.supabase.co";
+const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_vxz5yhIF7QuXRQi58PAhIQ_KhWn71U1";
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 let sock = null;
@@ -107,7 +107,7 @@ function scheduleAuthSessionBackupToSupabase(forceImmediate = false) {
                 .eq("id", row.id);
             lastAuthBackupAt = Date.now();
             console.log("[WhatsApp Cloud] Backup da sessão atualizado no Supabase (modo econômico).");
-        } catch (_) {}
+        } catch (_) { }
     }, delayMs);
 }
 
@@ -128,7 +128,7 @@ async function clearAuthSessionInSupabase() {
             .from("granja_data")
             .update({ db_content: content })
             .eq("id", row.id);
-    } catch (_) {}
+    } catch (_) { }
 }
 
 async function syncBridgeStatusToSupabase(force = false) {
@@ -159,7 +159,7 @@ async function syncBridgeStatusToSupabase(force = false) {
             .update({ db_content: content })
             .eq("id", row.id);
         lastSyncedBridgeSignature = signature;
-    } catch (_) {}
+    } catch (_) { }
 }
 
 async function generatePairingCodeForPhone(rawPhone) {
@@ -176,13 +176,13 @@ async function generatePairingCodeForPhone(rawPhone) {
         try {
             sock.ev.removeAllListeners();
             sock.ws?.close();
-        } catch (_) {}
+        } catch (_) { }
         sock = null;
     }
 
     try {
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-    } catch (_) {}
+    } catch (_) { }
     await clearAuthSessionInSupabase();
 
     isReconnecting = false;
@@ -279,7 +279,7 @@ async function pollSupabaseBridgeCommands() {
                     pdfBase64: cmd.pdfBase64
                 });
             } else if (cmd.action === "logout") {
-                if (sock) await sock.logout().catch(() => {});
+                if (sock) await sock.logout().catch(() => { });
                 fs.rmSync(AUTH_DIR, { recursive: true, force: true });
                 await clearAuthSessionInSupabase();
                 connectionStatus = "disconnected";
@@ -341,7 +341,7 @@ async function startWhatsApp(forceFresh = false) {
         try {
             const latest = await fetchLatestBaileysVersion();
             if (latest?.version) version = latest.version;
-        } catch (_) {}
+        } catch (_) { }
 
         sock = makeWASocket({
             version,
@@ -401,7 +401,7 @@ async function startWhatsApp(forceFresh = false) {
                 if (!shouldReconnect) {
                     try {
                         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-                    } catch (_) {}
+                    } catch (_) { }
                     await clearAuthSessionInSupabase();
                 }
 
@@ -451,7 +451,7 @@ async function resolveWhatsAppJid(rawPhone) {
             if (Array.isArray(results) && results.length > 0 && results[0].exists && results[0].jid) {
                 return results[0].jid;
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     return `${candidates[0]}@s.whatsapp.net`;
@@ -522,7 +522,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/logout") {
         try {
             if (sock) {
-                await sock.logout().catch(() => {});
+                await sock.logout().catch(() => { });
             }
             fs.rmSync(AUTH_DIR, { recursive: true, force: true });
             await clearAuthSessionInSupabase();
@@ -577,11 +577,11 @@ const server = http.createServer(async (req, res) => {
                     <h2>Provedor WhatsApp</h2>
                     <small style="color:#64748b;">Granja Rancho do Viana</small><br>
                     ${connectionStatus === "connected"
-                        ? `<div class="status ok">✅ Conectado (${connectedUser?.id || ""})</div><p style="font-size:0.9rem;color:#334155;">Pronto para enviar recibos em PDF automaticamente!</p>`
-                        : currentQrDataUrl
-                            ? `<div class="status wait">📱 Escaneie o QR Code no WhatsApp</div><br><img src="${currentQrDataUrl}" width="240" height="240" alt="QR Code">`
-                            : `<div class="status wait">⏳ Gerando conexão... aguarde alguns segundos</div>`
-                    }
+                ? `<div class="status ok">✅ Conectado (${connectedUser?.id || ""})</div><p style="font-size:0.9rem;color:#334155;">Pronto para enviar recibos em PDF automaticamente!</p>`
+                : currentQrDataUrl
+                    ? `<div class="status wait">📱 Escaneie o QR Code no WhatsApp</div><br><img src="${currentQrDataUrl}" width="240" height="240" alt="QR Code">`
+                    : `<div class="status wait">⏳ Gerando conexão... aguarde alguns segundos</div>`
+            }
                 </div>
             </body>
             </html>
@@ -606,6 +606,6 @@ server.listen(PORT, "0.0.0.0", () => {
     setInterval(pollSupabaseBridgeCommands, 30000);
     // Keep-alive automático a cada 10 minutos no próprio Render (0 bytes no Supabase)
     setInterval(() => {
-        fetch(`${RENDER_URL}/status`).catch(() => {});
+        fetch(`${RENDER_URL}/status`).catch(() => { });
     }, 10 * 60 * 1000);
 });

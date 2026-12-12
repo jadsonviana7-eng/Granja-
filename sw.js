@@ -1,4 +1,4 @@
-const CACHE_NAME = "granja-viana-pwa-v7.34";
+const CACHE_NAME = "granja-viana-pwa-v7.35";
 const APP_SHELL = [
   "./index.html",
   "./manifest.webmanifest?v=2",
