@@ -1065,6 +1065,29 @@
                         </div>
                     </form>
                 </div>
+
+                <!-- Card de Backup Completo e Migração de Conta Supabase -->
+                <div class="card admin-only" style="margin-top: 16px;">
+                    <div class="card-header">
+                        <h2><i class="fas fa-database" style="color: var(--blue);"></i> Backup Completo &amp; Migração (Supabase)</h2>
+                    </div>
+                    <p class="hint-text" style="margin-bottom: 14px;">
+                        Exporte <strong>todos os dados</strong> do banco atual (clientes, produtos, insumos, plantel, coletas, vendas, despesas, empresa e logs) em arquivo <strong>.SQL</strong> (pronto para colar no <em>SQL Editor</em> da nova conta Supabase) ou <strong>.JSON</strong>.
+                    </p>
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                        <button type="button" id="btnExportBackupSql" class="btn blue" style="width: auto; min-width: 220px;"
+                            onclick="handleExportBackup('sql')">
+                            <i class="fas fa-file-code"></i> Exportar Backup Completo (.SQL)
+                        </button>
+                        <button type="button" id="btnExportBackupJson" class="btn ghost" style="width: auto; min-width: 200px;"
+                            onclick="handleExportBackup('json')">
+                            <i class="fas fa-download"></i> Exportar Backup (.JSON)
+                        </button>
+                    </div>
+                    <div id="backupExportSummary"
+                        style="display: none; margin-top: 12px; padding: 11px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 0.82rem; font-weight: 600;">
+                    </div>
+                </div>
             </div>
 
             <div id="sub-config-usuarios" class="sub-page-config">

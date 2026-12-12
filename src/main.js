@@ -144,7 +144,9 @@ import {
     setupSubTabSwipeNavigation
 } from './ui/navigation.js';
 import { setDefaultDates, setupCurrencyMasks, setupPhoneMasks } from './utils/formatters.js';
-import { renderSystemLogs, exportarLogsCSV } from './services/logger.js';
+import { renderSystemLogs, exportarLogsCSV, registrarLog } from './services/logger.js';
+import { supabaseClient } from './services/supabase.js';
+import { exportDatabaseBackupFromBrowser } from './services/backup.js';
 import {
     toggleBiometricLock,
     verifyBiometricUnlock,
@@ -173,6 +175,46 @@ export function render() {
 }
 
 registerRenderCallback(render);
+
+export async function handleExportBackup(format = 'sql') {
+    const btn = document.getElementById(format === 'json' ? 'btnExportBackupJson' : 'btnExportBackupSql');
+    const summaryEl = document.getElementById('backupExportSummary');
+    const originalHtml = btn ? btn.innerHTML : '';
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Exportando banco...`;
+    }
+
+    try {
+        const snapshot = await exportDatabaseBackupFromBrowser(format, supabaseClient);
+        const totalReg = Object.values(snapshot.counts || {}).reduce((acc, n) => acc + (Number(n) || 0), 0);
+        const resumo = Object.entries(snapshot.counts || {})
+            .map(([tbl, q]) => `${tbl}: ${q}`)
+            .join(" · ");
+
+        if (summaryEl) {
+            summaryEl.style.display = "block";
+            summaryEl.innerHTML = `<i class="fas fa-check-circle"></i> Backup <strong>.${format.toUpperCase()}</strong> gerado com <strong>${totalReg} registros</strong>!<div style="margin-top:4px; font-size:0.76rem; opacity:0.9;">${resumo}</div>`;
+        }
+
+        registrarLog({
+            acao: "CONFIGURACAO",
+            modulo: "EMPRESA",
+            resumo: `Backup completo do banco exportado em .${format.toUpperCase()} (${totalReg} registros)`,
+            detalhes: snapshot.counts
+        });
+        toast(`Backup .${format.toUpperCase()} baixado com sucesso (${totalReg} registros)!`);
+    } catch (err) {
+        console.error("Erro ao gerar backup completo:", err);
+        toast("Erro ao exportar backup: " + (err?.message || "tente novamente"));
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
+        }
+    }
+}
 
 export function resetApp() {
     if (!confirm("Zerar todos os dados locais?")) return;
@@ -323,6 +365,7 @@ Object.assign(window, {
     verifyBiometricUnlock,
     lockAppNow,
     usePasswordFallbackFromBiometric,
+    handleExportBackup,
     resetApp
 });
 
