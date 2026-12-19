@@ -117,10 +117,14 @@ export function normalizeHistorico(item) {
     const status = statusBruto.includes("pendente") ? "pendente" : "pago";
     const parsedMeta = parseSaleItemsMetadata(item.descricao);
     const itens = (Array.isArray(item.itens) && item.itens.length > 0) ? item.itens : parsedMeta.itens;
+    const encargosAnteriores = (Array.isArray(item.encargosAnteriores) && item.encargosAnteriores.length > 0)
+        ? item.encargosAnteriores
+        : (parsedMeta.encargosAnteriores || null);
     const isMulti = Array.isArray(itens) && itens.length > 1;
     const produtoFinal = isMulti
         ? itens.map(it => `${it.qtd}x ${it.nome}`).join(" + ")
         : (item.produto || "");
+    const dataVencimento = dateToISO(item.dataVencimento || item.data_vencimento || parsedMeta.dataVencimento) || "";
 
     return {
         ...item,
@@ -128,11 +132,13 @@ export function normalizeHistorico(item) {
         data: dateToISO(item.data) || getTodayISO(),
         produto: produtoFinal,
         itens: itens || null,
+        encargosAnteriores,
         descricao: parsedMeta.obsLimpa,
         valor: Number(item.valor ?? item.valor_total ?? 0) || 0,
         valorUnitario: Number(item.valorUnitario ?? item.valor_unitario ?? 0) || 0,
         qtd: Number(item.qtd ?? item.quantidade ?? 0) || 0,
         dataPagamento: item.dataPagamento || item.Datapagamento || item.datapagamento || "",
+        dataVencimento,
         status
     };
 }

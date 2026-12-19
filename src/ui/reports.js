@@ -2,7 +2,7 @@ import { NOMES_MESES, COMPANY_STORE_KEY, DEFAULT_EMPRESA } from '../config/const
 import { state, save, normalizeEmpresa, isCurrentUserAdmin } from '../state/store.js';
 import { supabaseClient, dbSalvarDadosEmpresa } from '../services/supabase.js';
 import { registrarLog } from '../services/logger.js';
-import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj, isEggProduct, getProductSegment, getProductUnit, parseSaleItemsMetadata } from '../utils/formatters.js';
+import { dateToISO, formatarDataBR, esc, money, formatNumber, getTodayISO, formatarCpfCnpj, isEggProduct, getProductSegment, getProductUnit, parseSaleItemsMetadata, calculateOverdueCharges, findAssignedOverdueTarget } from '../utils/formatters.js';
 import { toast } from '../utils/icons.js';
 
 let currentReceiptSaleId = null;
@@ -560,13 +560,14 @@ function buildPixQrCodeImageTag(pixPayload, compact = false) {
     return `<img src="${fallbackUrl}" crossorigin="anonymous" alt="QR Code Pix" class="inv-pix-qr-img" width="${sizePx}" height="${sizePx}">`;
 }
 
-function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
+function prepareInvoiceRenderData(sale) {
     const emp = getEmpresaConfig();
     const { db } = state;
 
     const clienteNome = sale.cliente || "Consumidor Geral";
     const clienteCad = (db.clientes || []).find(
-        c => String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
+        c => (sale.cliente_id && String(c.id) === String(sale.cliente_id)) ||
+            String(c.nome || "").trim().toLowerCase() === String(clienteNome).trim().toLowerCase()
     );
 
     const parsedSaleMeta = parseSaleItemsMetadata(sale.descricao);
@@ -607,9 +608,118 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
             }];
         })();
 
+    const encargosAnteriores = (Array.isArray(sale.encargosAnteriores) && sale.encargosAnteriores.length > 0)
+        ? sale.encargosAnteriores
+        : (parsedSaleMeta.encargosAnteriores || []);
+    const totalMultaAnterior = Number(encargosAnteriores.reduce((acc, c) => acc + (Number(c.multa) || 0), 0).toFixed(2));
+    const totalJurosAnterior = Number(encargosAnteriores.reduce((acc, c) => acc + (Number(c.jurosMora) || 0), 0).toFixed(2));
+    const totalEncargosAnteriores = Number(encargosAnteriores.reduce((acc, c) => acc + (Number(c.total) || 0), 0).toFixed(2));
+
     const subtotalBruto = itensTabela.reduce((acc, it) => acc + it.subtotal, 0);
     const desconto = Number(sale.desconto) || 0;
-    const valorTotal = Number(sale.valor ?? sale.valor_total) || Math.max(0, subtotalBruto - desconto);
+    const valorProdutosLiquido = Math.max(0, subtotalBruto - desconto);
+    const valorTotal = Number(sale.valor ?? sale.valor_total) || Math.max(0, valorProdutosLiquido + totalEncargosAnteriores);
+    const valorBaseParaAtraso = Math.max(0, valorTotal - totalEncargosAnteriores);
+
+    const statusAtual = String(sale.status || "pago").toLowerCase();
+    const isPago = statusAtual === "pago";
+    const dataVendaBR = formatarDataBR(sale.data || sale.data_transacao || getTodayISO());
+    const dataPagBR = sale.dataPagamento ? formatarDataBR(sale.dataPagamento) : (isPago ? dataVendaBR : "");
+    const dataVencISO = dateToISO(sale.dataVencimento || parsedSaleMeta.dataVencimento) || "";
+    const dataVencBR = (!isPago && dataVencISO) ? formatarDataBR(dataVencISO) : "";
+    const transferredTarget = !isPago ? findAssignedOverdueTarget(db.historico, sale.id) : null;
+    const overdueInfo = (!isPago && !transferredTarget)
+        ? calculateOverdueCharges(valorBaseParaAtraso, dataVencISO, statusAtual)
+        : null;
+    const isAtrasada = Boolean(overdueInfo?.isOverdue);
+    const valorFinalCobrado = isAtrasada ? Number((valorTotal + overdueInfo.encargosTotal).toFixed(2)) : valorTotal;
+
+    const numRecibo = String(sale.id || "").slice(-6).padStart(6, "0");
+    const logoUrl = new URL('logo.png?v=3', window.location.href).href;
+
+    let rotuloDoc = "";
+    let docFormatado = "";
+    if (emp.documento) {
+        const digitosDoc = String(emp.documento).replace(/\D/g, "");
+        rotuloDoc = digitosDoc.length > 11 ? "CNPJ" : (digitosDoc.length === 11 ? "CPF" : "CPF/CNPJ");
+        docFormatado = formatarCpfCnpj(emp.documento);
+    }
+
+    const favorecidoPixNome = emp.favorecidoPix || emp.responsavel || emp.nome || DEFAULT_EMPRESA.nome;
+    const pixPayload = emp.chavePix
+        ? generatePixBrCodePayload({
+            chavePix: emp.chavePix,
+            nomeFavorecido: favorecidoPixNome,
+            enderecoOuCidade: emp.endereco,
+            valor: valorFinalCobrado,
+            txid: `RECIBO${numRecibo}`
+        })
+        : "";
+
+    return {
+        emp,
+        clienteNome,
+        clienteCad,
+        saleObsLimpa,
+        itensTabela,
+        encargosAnteriores,
+        totalMultaAnterior,
+        totalJurosAnterior,
+        totalEncargosAnteriores,
+        subtotalBruto,
+        desconto,
+        valorProdutosLiquido,
+        valorTotal,
+        valorBaseParaAtraso,
+        statusAtual,
+        isPago,
+        dataVendaBR,
+        dataPagBR,
+        dataVencISO,
+        dataVencBR,
+        transferredTarget,
+        overdueInfo,
+        isAtrasada,
+        valorFinalCobrado,
+        numRecibo,
+        logoUrl,
+        rotuloDoc,
+        docFormatado,
+        favorecidoPixNome,
+        pixPayload
+    };
+}
+
+function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
+    const {
+        emp,
+        clienteNome,
+        clienteCad,
+        saleObsLimpa,
+        itensTabela,
+        encargosAnteriores,
+        totalMultaAnterior,
+        totalJurosAnterior,
+        totalEncargosAnteriores,
+        subtotalBruto,
+        desconto,
+        valorTotal,
+        valorBaseParaAtraso,
+        isPago,
+        dataVendaBR,
+        dataPagBR,
+        dataVencBR,
+        transferredTarget,
+        overdueInfo,
+        isAtrasada,
+        valorFinalCobrado,
+        numRecibo,
+        logoUrl,
+        rotuloDoc,
+        docFormatado,
+        favorecidoPixNome,
+        pixPayload
+    } = prepareInvoiceRenderData(sale);
 
     const itensRowsHtml = itensTabela.map((it, idx) => {
         const pCad = it.produtoCad;
@@ -638,38 +748,68 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
         `;
     }).join("");
 
-    const statusAtual = String(sale.status || "pago").toLowerCase();
-    const isPago = statusAtual === "pago";
-    const dataVendaBR = formatarDataBR(sale.data || sale.data_transacao || getTodayISO());
-    const dataPagBR = sale.dataPagamento ? formatarDataBR(sale.dataPagamento) : (isPago ? dataVendaBR : "");
-
-    const numRecibo = String(sale.id || "").slice(-6).padStart(6, "0");
-    const logoUrl = new URL('logo.png?v=3', window.location.href).href;
-
     const metaLines = [];
-    if (emp.documento) {
-        const digitosDoc = String(emp.documento).replace(/\D/g, "");
-        const rotuloDoc = digitosDoc.length > 11 ? "CNPJ" : (digitosDoc.length === 11 ? "CPF" : "CPF/CNPJ");
-        metaLines.push(`<span><strong>${rotuloDoc}:</strong> ${esc(formatarCpfCnpj(emp.documento))}</span>`);
+    if (docFormatado) {
+        const docFormatadoHtml = docFormatado
+            .split("-")
+            .map(part => `<span>${esc(part)}</span>`)
+            .join('<span class="inv-doc-hyphen">-</span>');
+        metaLines.push(`<span><strong>${rotuloDoc}:</strong> <span class="inv-doc-id">${docFormatadoHtml}</span></span>`);
     }
     if (emp.responsavel) metaLines.push(`<span><strong>Responsável:</strong> ${esc(emp.responsavel)}</span>`);
     if (emp.telefone) metaLines.push(`<span><strong>Tel / WhatsApp:</strong> ${esc(emp.telefone)}</span>`);
     if (emp.email) metaLines.push(`<span><strong>Contato:</strong> ${esc(emp.email)}</span>`);
 
-    const textoDeclaracao = isPago
-        ? `Declaramos que recebemos de <strong>${esc(clienteNome)}</strong> a importância líquida de <strong>${money(valorTotal)}</strong> referente aos produtos discriminados neste documento, dando plena e rasa quitação.`
-        : `Fatura emitida para <strong>${esc(clienteNome)}</strong> no valor líquido de <strong>${money(valorTotal)}</strong>, encontrando-se <strong>PENDENTE DE PAGAMENTO</strong> até a presente data.`;
-
-    const favorecidoPixNome = emp.favorecidoPix || emp.responsavel || emp.nome || DEFAULT_EMPRESA.nome;
-    const pixPayload = emp.chavePix
-        ? generatePixBrCodePayload({
-            chavePix: emp.chavePix,
-            nomeFavorecido: favorecidoPixNome,
-            enderecoOuCidade: emp.endereco,
-            valor: valorTotal,
-            txid: `RECIBO${numRecibo}`
-        })
+    const textoEncargosIncluidos = totalEncargosAnteriores > 0
+        ? ` (incluindo <strong>${money(totalEncargosAnteriores)}</strong> de encargos moratórios de ${encargosAnteriores.length === 1 ? "fatura anterior vencida" : `${encargosAnteriores.length} faturas anteriores vencidas`})`
         : "";
+
+    const textoDeclaracao = isPago
+        ? `Declaramos que recebemos de <strong>${esc(clienteNome)}</strong> a importância líquida de <strong>${money(valorTotal)}</strong> referente aos produtos discriminados neste documento${textoEncargosIncluidos}, dando plena e rasa quitação.`
+        : (isAtrasada
+            ? `Fatura emitida para <strong>${esc(clienteNome)}</strong> no valor de <strong>${money(valorTotal)}</strong>${textoEncargosIncluidos}, vencida em <strong>${esc(dataVencBR)}</strong> (<strong>${overdueInfo.diasAtraso} ${overdueInfo.diasAtraso === 1 ? "dia" : "dias"} de atraso</strong>). Atualizada com encargos de mora desta fatura, totalizando <strong>${money(valorFinalCobrado)}</strong>.`
+            : `Fatura emitida para <strong>${esc(clienteNome)}</strong> no valor líquido de <strong>${money(valorTotal)}</strong> referente aos produtos discriminados neste documento${textoEncargosIncluidos}, encontrando-se <strong>PENDENTE DE PAGAMENTO</strong>${dataVencBR ? ` com vencimento em <strong>${esc(dataVencBR)}</strong>` : " até a presente data"}.`);
+
+    const lateTermsHtml = !isPago
+        ? (transferredTarget
+            ? `<div class="inv-late-terms"><strong>Encargos transferidos:</strong> A multa e os juros por atraso desta fatura foram atribuídos e detalhados no <strong>Recibo Nº ${esc(transferredTarget.numRecibo)}</strong> (${formatarDataBR(transferredTarget.data)}).</div>`
+            : (isAtrasada
+                ? `<div class="inv-late-terms is-overdue"><strong>Encargos desta fatura (${overdueInfo.diasAtraso}d):</strong> Multa moratória de 2,00% (${money(overdueInfo.multa)}) + juros de mora simples de 1,00% a.m. pro rata die (${money(overdueInfo.jurosMora)}), aplicados sobre o valor base (${money(valorBaseParaAtraso)}).</div>`
+                : `<div class="inv-late-terms"><strong>Condições após o vencimento:</strong> Sujeito a multa moratória de 2,00% + juros de mora simples de 1,00% ao mês (0,033% ao dia) atribuídos ao cliente na próxima venda ou quitação.</div>`))
+        : "";
+
+    const chargesBreakdownHtml = encargosAnteriores.length > 0 ? `
+        <div class="inv-charges-section">
+            <div class="inv-charges-title">ENCARGOS DE FATURAS ANTERIORES ATRIBUÍDOS A ESTE BOLETO</div>
+            <table class="inv-charges-table">
+                <thead>
+                    <tr>
+                        <th>Fatura / Emissão</th>
+                        <th style="text-align: center;">Vencimento</th>
+                        <th style="text-align: center;">Atraso</th>
+                        <th style="text-align: right;">Base Orig.</th>
+                        <th style="text-align: right;">Multa (2%)</th>
+                        <th style="text-align: right;">Juros (1% a.m.)</th>
+                        <th style="text-align: right;">Encargo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${encargosAnteriores.map(c => `
+                        <tr>
+                            <td><strong>Nº ${esc(c.numRecibo)}</strong>${c.dataVenda ? ` (${formatarDataBR(c.dataVenda)})` : ""}</td>
+                            <td style="text-align: center;">${c.dataVencimento ? formatarDataBR(c.dataVencimento) : "-"}</td>
+                            <td style="text-align: center;">${c.diasAtraso} dia(s)</td>
+                            <td style="text-align: right;">${money(c.valorOriginal)}</td>
+                            <td style="text-align: right;">${money(c.multa)}</td>
+                            <td style="text-align: right;">${money(c.jurosMora)}</td>
+                            <td style="text-align: right; font-weight: 700; color: #b91c1c;">${money(c.total)}</td>
+                        </tr>
+                    `).join("")}
+                </tbody>
+            </table>
+        </div>
+    ` : "";
+
     const pixQrImgHtml = pixPayload ? buildPixQrCodeImageTag(pixPayload, compact) : "";
 
     return `
@@ -688,8 +828,9 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                     <div class="inv-doc-type">RECIBO / FATURA DE VENDA</div>
                     <div class="inv-doc-number">Nº ${esc(numRecibo)}</div>
                     <div class="inv-doc-date">Emissão: <strong>${esc(dataVendaBR)}</strong></div>
-                    <div class="inv-status-badge ${isPago ? 'paid' : 'pending'}">
-                        ${isPago ? '✓ PAGO / QUITADO' : '⏳ PAGAMENTO PENDENTE'}
+                    ${dataVencBR ? `<div class="inv-doc-date" style="color: ${isAtrasada ? '#dc2626' : '#b45309'}; font-weight: 700;">Vencimento: <strong>${esc(dataVencBR)}</strong></div>` : ""}
+                    <div class="inv-status-badge ${isPago ? 'paid' : (isAtrasada ? 'overdue' : 'pending')}">
+                        ${isPago ? '✓ PAGO / QUITADO' : (isAtrasada ? `⚠ VENCIDA (${overdueInfo.diasAtraso}d)` : '⏳ PAGAMENTO PENDENTE')}
                     </div>
                     ${copyLabel ? `<div class="inv-copy-tag">${esc(copyLabel)}</div>` : ""}
                 </div>
@@ -697,7 +838,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
 
             <div class="inv-parties-grid">
                 <div class="inv-party-card">
-                    <div class="inv-section-label">DADOS DO CLIENTE / CIÁRIO</div>
+                    <div class="inv-section-label">DADOS DO CLIENTE / DESTINATÁRIO</div>
                     <div class="inv-client-name">${esc(clienteNome)}</div>
                     <div class="inv-client-details">
                         <span><strong>Telefone:</strong> ${esc(clienteCad?.telefone || "Não informado")}</span>
@@ -708,12 +849,22 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                     <div class="inv-section-label">CONDIÇÃO DE PAGAMENTO</div>
                     <div class="inv-pay-line">
                         <span>Situação:</span>
-                        <strong>${isPago ? "Pago" : "A Prazo / Pendente"}</strong>
+                        <strong style="${isAtrasada ? 'color:#dc2626;' : ''}">${isPago ? "Pago" : (isAtrasada ? `Vencida (${overdueInfo.diasAtraso}d)` : "A Prazo / Pendente")}</strong>
                     </div>
                     ${isPago && dataPagBR ? `
                     <div class="inv-pay-line">
                         <span>Data da Quitação:</span>
                         <strong>${esc(dataPagBR)}</strong>
+                    </div>` : ""}
+                    ${!isPago && dataVencBR ? `
+                    <div class="inv-pay-line">
+                        <span>Data de Vencimento:</span>
+                        <strong style="color:${isAtrasada ? '#dc2626' : '#b45309'};">${esc(dataVencBR)}</strong>
+                    </div>` : ""}
+                    ${!isPago ? `
+                    <div class="inv-pay-line">
+                        <span>Após Vencimento:</span>
+                        <strong>Multa 2% + Juros 1% a.m.</strong>
                     </div>` : ""}
                     ${saleObsLimpa ? `
                     <div class="inv-pay-line">
@@ -740,17 +891,20 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                 </table>
             </div>
 
+            ${chargesBreakdownHtml}
+
             <div class="inv-bottom-grid">
                 <div class="inv-notes-box">
                     <div class="inv-declaration">
                         ${textoDeclaracao}
                     </div>
+                    ${lateTermsHtml}
                     ${emp.chavePix ? `
                     <div class="inv-pix-box">
                         ${pixQrImgHtml ? `
                         <div class="inv-pix-qr-wrap">
                             ${pixQrImgHtml}
-                            <span class="inv-pix-qr-caption">Pagar ${money(valorTotal)}</span>
+                            <span class="inv-pix-qr-caption">Pagar ${money(valorFinalCobrado)}</span>
                         </div>
                         ` : ""}
                         <div class="inv-pix-info">
@@ -762,7 +916,7 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
                                 <strong>Chave:</strong> ${esc(emp.chavePix)}
                             </div>
                             <small style="display:block; color:#475569; margin-top:2px;">
-                                <strong>Favorecido:</strong> ${esc(favorecidoPixNome)} &bull; <strong>Valor:</strong> ${money(valorTotal)}
+                                <strong>Favorecido:</strong> ${esc(favorecidoPixNome)} &bull; <strong>Valor:</strong> ${money(valorFinalCobrado)}
                             </small>
                             <small style="display:block; color:#059669; font-size:10px; margin-top:2px; font-weight:600;">
                                 Abra o app do seu banco e escaneie o QR Code ao lado com o valor já preenchido.
@@ -774,16 +928,36 @@ function buildSingleInvoiceHtml(sale, copyLabel = "", compact = false) {
 
                 <div class="inv-totals-box">
                     <div class="inv-total-row">
-                        <span>Subtotal Bruto:</span>
+                        <span>${totalEncargosAnteriores > 0 ? "Subtotal dos Produtos:" : "Subtotal Bruto:"}</span>
                         <strong>${money(subtotalBruto)}</strong>
                     </div>
                     <div class="inv-total-row">
                         <span>Desconto Concedido:</span>
                         <strong style="color: ${desconto > 0 ? '#dc2626' : '#64748b'};">${desconto > 0 ? `- ${money(desconto)}` : money(0)}</strong>
                     </div>
+                    ${totalEncargosAnteriores > 0 ? `
+                    <div class="inv-total-row late-fee">
+                        <span>Multa Faturas Anteriores (2%):</span>
+                        <strong>+ ${money(totalMultaAnterior)}</strong>
+                    </div>
+                    <div class="inv-total-row late-fee">
+                        <span>Juros Faturas Anteriores (1% a.m.):</span>
+                        <strong>+ ${money(totalJurosAnterior)}</strong>
+                    </div>
+                    ` : ""}
+                    ${isAtrasada ? `
+                    <div class="inv-total-row late-fee">
+                        <span>Multa Moratória ${totalEncargosAnteriores > 0 ? "(Fatura Atual 2%)" : "(2%)"}:</span>
+                        <strong>+ ${money(overdueInfo.multa)}</strong>
+                    </div>
+                    <div class="inv-total-row late-fee">
+                        <span>Juros de Mora ${totalEncargosAnteriores > 0 ? "(Atual " : "("}1% a.m. · ${overdueInfo.diasAtraso}d):</span>
+                        <strong>+ ${money(overdueInfo.jurosMora)}</strong>
+                    </div>
+                    ` : ""}
                     <div class="inv-total-row grand-total">
-                        <span>TOTAL A PAGAR:</span>
-                        <strong>${money(valorTotal)}</strong>
+                        <span>${isAtrasada ? "TOTAL ATUALIZADO:" : "TOTAL A PAGAR:"}</span>
+                        <strong style="${isAtrasada ? 'color:#b91c1c;' : ''}">${money(valorFinalCobrado)}</strong>
                     </div>
                 </div>
             </div>
@@ -907,6 +1081,16 @@ export function getInvoiceStyles(mode = "single", forPdf = false) {
             flex-wrap: wrap;
             gap: 6px;
         }
+        .inv-doc-id {
+            white-space: nowrap;
+            font-family: 'Segoe UI', Roboto, Arial, Helvetica, sans-serif;
+            font-variant-numeric: tabular-nums;
+            font-kerning: none;
+            font-feature-settings: "kern" 0, "liga" 0;
+        }
+        .inv-doc-hyphen {
+            padding: 0 0.5px;
+        }
         .inv-doc-box {
             text-align: right;
             background: #f8fafc;
@@ -957,6 +1141,29 @@ export function getInvoiceStyles(mode = "single", forPdf = false) {
             background: #fef3c7;
             color: #b45309;
             border: 1px solid #fde68a;
+        }
+        .inv-status-badge.overdue {
+            background: #fee2e2;
+            color: #b91c1c;
+            border: 1px solid #fca5a5;
+        }
+        .inv-late-terms {
+            font-size: 11px;
+            line-height: 1.4;
+            color: #92400e;
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            border-radius: 8px;
+            padding: 7px 10px;
+        }
+        .inv-late-terms.is-overdue {
+            color: #991b1b;
+            background: #fef2f2;
+            border-color: #fecaca;
+        }
+        .a4-invoice-sheet.is-compact .inv-late-terms {
+            font-size: 10px;
+            padding: 5px 8px;
         }
         .inv-copy-tag {
             margin-top: 5px;
@@ -1066,6 +1273,53 @@ export function getInvoiceStyles(mode = "single", forPdf = false) {
             color: #64748b;
             margin-top: 3px;
         }
+        .inv-charges-section {
+            margin-bottom: 14px;
+            border: 1px solid #fecaca;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #fffafa;
+        }
+        .a4-invoice-sheet.is-compact .inv-charges-section {
+            margin-bottom: 10px;
+        }
+        .inv-charges-title {
+            background: #991b1b;
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.05em;
+            padding: 6px 10px;
+            text-transform: uppercase;
+        }
+        .inv-charges-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 11px;
+        }
+        .inv-charges-table th {
+            background: #fee2e2;
+            color: #7f1d1d;
+            font-size: 9.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            padding: 5px 8px;
+            text-align: left;
+            border-bottom: 1px solid #fecaca;
+        }
+        .inv-charges-table td {
+            padding: 6px 8px;
+            color: #334155;
+            border-bottom: 1px solid #fee2e2;
+        }
+        .inv-charges-table tr:last-child td {
+            border-bottom: none;
+        }
+        .a4-invoice-sheet.is-compact .inv-charges-table th,
+        .a4-invoice-sheet.is-compact .inv-charges-table td {
+            padding: 4px 6px;
+            font-size: 9.5px;
+        }
         .inv-bottom-grid {
             display: grid;
             grid-template-columns: 1.35fr 1fr;
@@ -1169,6 +1423,10 @@ export function getInvoiceStyles(mode = "single", forPdf = false) {
             justify-content: space-between;
             font-size: 12.5px;
             color: #475569;
+        }
+        .inv-total-row.late-fee {
+            color: #b91c1c;
+            font-size: 12px;
         }
         .inv-total-row.grand-total {
             margin-top: 6px;
@@ -1561,121 +1819,814 @@ async function ensurePdfLibsLoaded() {
     if (typeof window.qrcode !== "function") {
         await loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js");
     }
-    if (typeof window.html2canvas !== "function") {
-        await loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js");
-    }
     if (!window.jspdf?.jsPDF && typeof window.jsPDF !== "function") {
         await loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
     }
 }
 
+function pdfSafeText(str) {
+    return String(str ?? "")
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/\u2022/g, "\xB7")
+        .replace(/[^\x20-\x7E\xA0-\xFF]/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+}
+
+async function loadImageAsPngDataUrl(url) {
+    if (!url) return null;
+    try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        const loaded = await new Promise(resolve => {
+            img.onload = () => resolve(true);
+            img.onerror = () => resolve(false);
+            img.src = url;
+        });
+        if (!loaded || !img.naturalWidth || !img.naturalHeight) return null;
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        return canvas.toDataURL("image/png");
+    } catch (_) {
+        return null;
+    }
+}
+
+function buildPixQrDataUrlForPdf(pixPayload) {
+    if (!pixPayload || typeof window.qrcode !== "function") return null;
+    try {
+        const qr = window.qrcode(0, "M");
+        qr.addData(pixPayload);
+        qr.make();
+        return qr.createDataURL(6, 1);
+    } catch (_) {
+        return null;
+    }
+}
+
+function renderInvoiceVectorPdf(pdf, data, images, copyLabel = "", startY = 12, compact = false) {
+    const {
+        emp,
+        clienteNome,
+        clienteCad,
+        saleObsLimpa,
+        itensTabela,
+        encargosAnteriores,
+        totalMultaAnterior,
+        totalJurosAnterior,
+        totalEncargosAnteriores,
+        subtotalBruto,
+        desconto,
+        valorTotal,
+        valorBaseParaAtraso,
+        isPago,
+        dataVendaBR,
+        dataPagBR,
+        dataVencBR,
+        transferredTarget,
+        overdueInfo,
+        isAtrasada,
+        valorFinalCobrado,
+        numRecibo,
+        rotuloDoc,
+        docFormatado,
+        favorecidoPixNome
+    } = data;
+
+    const marginX = 12;
+    const W = 186;
+    const x0 = marginX;
+    const xEnd = x0 + W;
+    const maxY = 286;
+
+    const fsTitle = compact ? 12.5 : 15.5;
+    const fsSub = compact ? 7.6 : 9;
+    const fsBody = compact ? 7.3 : 8.5;
+    const fsSmall = compact ? 6.6 : 7.6;
+    const fsTiny = compact ? 6.1 : 7;
+    const lh = compact ? 3.2 : 3.9;
+    const lhSmall = compact ? 2.9 : 3.5;
+
+    let y = startY;
+
+    const ensurePageSpace = (neededMm) => {
+        if (y + neededMm > maxY) {
+            pdf.addPage();
+            y = 12;
+            return true;
+        }
+        return false;
+    };
+
+    // ===== 1. CABEÇALHO (EMPRESA À ESQUERDA + BOX DO RECIBO À DIREITA) =====
+    const docBoxW = compact ? 52 : 58;
+    const docBoxX = xEnd - docBoxW;
+    const logoSize = compact ? 14.5 : 19;
+    const hasLogo = Boolean(images.logoDataUrl);
+    const compTextX = hasLogo ? (x0 + logoSize + 3.5) : x0;
+    const compMaxW = docBoxX - compTextX - 4;
+
+    const empName = pdfSafeText(emp.nome || DEFAULT_EMPRESA.nome);
+    const empSub = pdfSafeText(emp.subtitulo || "");
+    const empAddr = pdfSafeText(emp.endereco || "");
+    const metaParts = [];
+    if (docFormatado) metaParts.push(`${rotuloDoc}: ${docFormatado}`);
+    if (emp.responsavel) metaParts.push(`Responsável: ${emp.responsavel}`);
+    if (emp.telefone) metaParts.push(`Tel / WhatsApp: ${emp.telefone}`);
+    if (emp.email) metaParts.push(`Contato: ${emp.email}`);
+    const empMetaStr = pdfSafeText(metaParts.join(" \xB7 "));
+
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTitle);
+    const nameLines = pdf.splitTextToSize(empName, compMaxW);
+
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsSmall);
+    const subLines = empSub ? pdf.splitTextToSize(empSub, compMaxW) : [];
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    const addrLines = empAddr ? pdf.splitTextToSize(empAddr, compMaxW) : [];
+    const metaLines = empMetaStr ? pdf.splitTextToSize(empMetaStr, compMaxW) : [];
+
+    let compTextH = (nameLines.length * (compact ? 4.4 : 5.4)) + 1;
+    if (subLines.length) compTextH += subLines.length * lhSmall + 0.8;
+    if (addrLines.length) compTextH += addrLines.length * lhSmall + 0.8;
+    if (metaLines.length) compTextH += metaLines.length * lhSmall + 0.8;
+
+    const statusLabel = isPago
+        ? "PAGO / QUITADO"
+        : (isAtrasada ? `VENCIDA (${overdueInfo.diasAtraso}d)` : "PAGAMENTO PENDENTE");
+
+    let docBoxH = compact ? 18.5 : 22.5;
+    if (dataVencBR) docBoxH += compact ? 3.5 : 4.2;
+    if (copyLabel) docBoxH += compact ? 3.6 : 4.2;
+
+    const headerInnerH = Math.max(hasLogo ? logoSize : 0, compTextH, docBoxH);
+
+    if (hasLogo) {
+        try {
+            pdf.addImage(images.logoDataUrl, "PNG", x0, y + 0.5, logoSize, logoSize, undefined, "FAST");
+        } catch (_) {}
+    }
+
+    let cy = y + (compact ? 3.8 : 4.8);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTitle);
+    pdf.setTextColor(19, 42, 28);
+    pdf.text(nameLines, compTextX, cy);
+    cy += (nameLines.length - 1) * (compact ? 4.4 : 5.4) + (compact ? 3.2 : 4.0);
+
+    if (subLines.length) {
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsSmall);
+        pdf.setTextColor(27, 122, 67);
+        pdf.text(subLines, compTextX, cy);
+        cy += subLines.length * lhSmall + 0.6;
+    }
+    if (addrLines.length) {
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fsSmall);
+        pdf.setTextColor(71, 85, 105);
+        pdf.text(addrLines, compTextX, cy);
+        cy += addrLines.length * lhSmall + 0.6;
+    }
+    if (metaLines.length) {
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fsSmall);
+        pdf.setTextColor(51, 65, 85);
+        pdf.text(metaLines, compTextX, cy);
+    }
+
+    // Box direita do documento
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.3);
+    pdf.roundedRect(docBoxX, y, docBoxW, docBoxH, 2, 2, "FD");
+
+    const docPadRight = docBoxX + docBoxW - 3;
+    let dy = y + (compact ? 3.5 : 4.2);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTiny);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text("RECIBO / FATURA DE VENDA", docPadRight, dy, { align: "right" });
+
+    dy += compact ? 4.0 : 5.0;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(compact ? 11.5 : 14);
+    pdf.setTextColor(15, 23, 42);
+    pdf.text(`Nº ${numRecibo}`, docPadRight, dy, { align: "right" });
+
+    dy += compact ? 3.5 : 4.3;
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text(`Emissão: ${dataVendaBR}`, docPadRight, dy, { align: "right" });
+
+    if (dataVencBR) {
+        dy += compact ? 3.4 : 4.1;
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsSmall);
+        if (isAtrasada) pdf.setTextColor(220, 38, 38);
+        else pdf.setTextColor(180, 83, 9);
+        pdf.text(`Vencimento: ${dataVencBR}`, docPadRight, dy, { align: "right" });
+    }
+
+    dy += compact ? 2.4 : 3.0;
+    const badgeH = compact ? 4.2 : 5.0;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTiny);
+    const badgeTextW = pdf.getTextWidth(statusLabel);
+    const badgeW = Math.min(docBoxW - 6, badgeTextW + 6);
+    const badgeX = docPadRight - badgeW;
+
+    if (isPago) {
+        pdf.setFillColor(220, 252, 231);
+        pdf.setDrawColor(134, 239, 172);
+    } else if (isAtrasada) {
+        pdf.setFillColor(254, 226, 226);
+        pdf.setDrawColor(252, 165, 165);
+    } else {
+        pdf.setFillColor(254, 243, 199);
+        pdf.setDrawColor(253, 230, 138);
+    }
+    pdf.roundedRect(badgeX, dy, badgeW, badgeH, 1.8, 1.8, "FD");
+    if (isPago) pdf.setTextColor(21, 128, 61);
+    else if (isAtrasada) pdf.setTextColor(185, 28, 28);
+    else pdf.setTextColor(180, 83, 9);
+    pdf.text(statusLabel, badgeX + badgeW / 2, dy + (compact ? 2.9 : 3.5), { align: "center" });
+
+    if (copyLabel) {
+        dy += badgeH + (compact ? 2.8 : 3.4);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsTiny);
+        pdf.setTextColor(30, 64, 175);
+        pdf.text(pdfSafeText(copyLabel).toUpperCase(), docPadRight, dy, { align: "right" });
+    }
+
+    y += headerInnerH + (compact ? 2.2 : 3.2);
+    pdf.setDrawColor(27, 122, 67);
+    pdf.setLineWidth(0.65);
+    pdf.line(x0, y, xEnd, y);
+    y += compact ? 2.5 : 3.8;
+
+    // ===== 2. CARDS CLIENTE + CONDIÇÃO DE PAGAMENTO =====
+    const gapCards = 4;
+    const leftCardW = 104;
+    const rightCardW = W - leftCardW - gapCards;
+    const rightCardX = x0 + leftCardW + gapCards;
+
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(compact ? 9.5 : 11);
+    const clientNameLines = pdf.splitTextToSize(pdfSafeText(clienteNome), leftCardW - 6);
+    const telStr = pdfSafeText(`Telefone: ${clienteCad?.telefone || "Não informado"}`);
+    const cidStr = pdfSafeText(`Cidade / Localidade: ${clienteCad?.cidade || "Não informada"}`);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    const clientDetailsLines = pdf.splitTextToSize(`${telStr}   \xB7   ${cidStr}`, leftCardW - 6);
+
+    const payRows = [
+        { k: "Situação:", v: isPago ? "Pago" : (isAtrasada ? `Vencida (${overdueInfo.diasAtraso}d)` : "A Prazo / Pendente"), red: isAtrasada }
+    ];
+    if (isPago && dataPagBR) payRows.push({ k: "Data da Quitação:", v: dataPagBR });
+    if (!isPago && dataVencBR) payRows.push({ k: "Data de Vencimento:", v: dataVencBR, red: isAtrasada, amber: !isAtrasada });
+    if (!isPago) payRows.push({ k: "Após Vencimento:", v: "Multa 2% + Juros 1% a.m." });
+    if (saleObsLimpa) payRows.push({ k: "Obs:", v: pdfSafeText(saleObsLimpa) });
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    const renderedPayLines = [];
+    for (const r of payRows) {
+        const keyW = pdf.getTextWidth(r.k) + 2;
+        const valLines = pdf.splitTextToSize(pdfSafeText(r.v), Math.max(22, rightCardW - 6 - keyW));
+        renderedPayLines.push({ ...r, valLines });
+    }
+    const payTotalTextLines = renderedPayLines.reduce((acc, r) => acc + r.valLines.length, 0);
+
+    const leftCardH = (compact ? 7 : 8.5) + (clientNameLines.length * (compact ? 3.8 : 4.5)) + (clientDetailsLines.length * lhSmall) + (compact ? 2 : 3);
+    const rightCardH = (compact ? 7 : 8.5) + (payTotalTextLines * lhSmall) + (compact ? 2 : 3);
+    const cardH = Math.max(leftCardH, rightCardH);
+
+    ensurePageSpace(cardH + 4);
+
+    // Fundo cards
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.3);
+    pdf.roundedRect(x0, y, leftCardW, cardH, 2, 2, "FD");
+    pdf.roundedRect(rightCardX, y, rightCardW, cardH, 2, 2, "FD");
+
+    // Esquerda: Cliente
+    let ly = y + (compact ? 3.8 : 4.6);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTiny);
+    pdf.setTextColor(27, 122, 67);
+    pdf.text("DADOS DO CLIENTE / DESTINATÁRIO", x0 + 3, ly);
+
+    ly += compact ? 3.8 : 4.6;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(compact ? 9.5 : 11);
+    pdf.setTextColor(15, 23, 42);
+    pdf.text(clientNameLines, x0 + 3, ly);
+    ly += clientNameLines.length * (compact ? 3.8 : 4.5) + 0.5;
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text(clientDetailsLines, x0 + 3, ly);
+
+    // Direita: Condição de pagamento
+    let ry = y + (compact ? 3.8 : 4.6);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsTiny);
+    pdf.setTextColor(27, 122, 67);
+    pdf.text("CONDIÇÃO DE PAGAMENTO", rightCardX + 3, ry);
+
+    ry += compact ? 3.6 : 4.3;
+    for (const r of renderedPayLines) {
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fsSmall);
+        pdf.setTextColor(51, 65, 85);
+        pdf.text(r.k, rightCardX + 3, ry);
+
+        pdf.setFont("helvetica", "bold");
+        if (r.red) pdf.setTextColor(220, 38, 38);
+        else if (r.amber) pdf.setTextColor(180, 83, 9);
+        else pdf.setTextColor(15, 23, 42);
+        pdf.text(r.valLines, rightCardX + rightCardW - 3, ry, { align: "right" });
+        ry += r.valLines.length * lhSmall;
+    }
+
+    y += cardH + (compact ? 2.8 : 4.0);
+
+    // ===== 3. TABELA DE PRODUTOS =====
+    const colItemW = 11;
+    const colDescW = 97;
+    const colQtyW = 24;
+    const colUnitW = 26;
+    const colSubW = 28;
+    const cItemCenter = x0 + colItemW / 2;
+    const cDescX = x0 + colItemW + 2;
+    const cQtyCenter = x0 + colItemW + colDescW + colQtyW / 2;
+    const cUnitRight = x0 + colItemW + colDescW + colQtyW + colUnitW - 2;
+    const cSubRight = xEnd - 2;
+
+    const drawItemsHeader = () => {
+        const th = compact ? 5.6 : 7.0;
+        pdf.setFillColor(19, 42, 28);
+        pdf.rect(x0, y, W, th, "F");
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsTiny);
+        pdf.setTextColor(255, 255, 255);
+        const textY = y + (compact ? 3.8 : 4.7);
+        pdf.text("ITEM", cItemCenter, textY, { align: "center" });
+        pdf.text("DESCRIÇÃO DO PRODUTO", cDescX, textY);
+        pdf.text("QTD", cQtyCenter, textY, { align: "center" });
+        pdf.text("V. UNIT.", cUnitRight, textY, { align: "right" });
+        pdf.text("SUBTOTAL", cSubRight, textY, { align: "right" });
+        y += th;
+    };
+
+    ensurePageSpace(14);
+    drawItemsHeader();
+
+    for (let idx = 0; idx < itensTabela.length; idx++) {
+        const it = itensTabela[idx];
+        const pCad = it.produtoCad;
+        const ovosPorUn = Number(pCad?.ovosPorItem) || 0;
+        const totalOvosVenda = ovosPorUn > 0 ? ovosPorUn * it.qtd : 0;
+        const prodSeg = pCad ? getProductSegment(pCad) : (it.unidade === "cx" ? "LARANJA" : "OVOS");
+        const tipoOvoProd = pCad?.tipoOvo ? (isEggProduct(pCad) ? `Ovos ${pCad.tipoOvo}` : pCad.tipoOvo) : "";
+
+        const subParts = [];
+        if (tipoOvoProd) subParts.push(`${prodSeg === "LARANJA" ? "Variedade" : "Classificação"}: ${tipoOvoProd}`);
+        if (prodSeg === "LARANJA") subParts.push("Embalagem: Caixa");
+        else if (ovosPorUn > 0) subParts.push(`Embalagem: ${ovosPorUn} ovos/un`);
+        if (totalOvosVenda > 0) subParts.push(`Total: ${totalOvosVenda.toLocaleString("pt-BR")} ovos`);
+        const subLineStr = pdfSafeText(subParts.join("  \xB7  "));
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsBody);
+        const titleLines = pdf.splitTextToSize(pdfSafeText(it.nome), colDescW - 4);
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fsTiny);
+        const descSubLines = subLineStr ? pdf.splitTextToSize(subLineStr, colDescW - 4) : [];
+
+        const rowH = Math.max(compact ? 7.5 : 9.5, (titleLines.length * lh) + (descSubLines.length * lhSmall) + (compact ? 2.8 : 3.6));
+
+        if (ensurePageSpace(rowH)) {
+            drawItemsHeader();
+        }
+
+        pdf.setDrawColor(226, 232, 240);
+        pdf.setLineWidth(0.25);
+        pdf.line(x0, y + rowH, xEnd, y + rowH);
+        pdf.line(x0, y, x0, y + rowH);
+        pdf.line(xEnd, y, xEnd, y + rowH);
+
+        const rowTextY = y + (compact ? 3.8 : 4.7);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsBody);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(String(idx + 1).padStart(2, "0"), cItemCenter, rowTextY, { align: "center" });
+
+        pdf.setTextColor(15, 23, 42);
+        pdf.text(titleLines, cDescX, rowTextY);
+        if (descSubLines.length) {
+            pdf.setFont("helvetica", "normal");
+            pdf.setFontSize(fsTiny);
+            pdf.setTextColor(100, 116, 139);
+            pdf.text(descSubLines, cDescX, rowTextY + (titleLines.length * lh) + 0.3);
+        }
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsBody);
+        pdf.setTextColor(15, 23, 42);
+        pdf.text(pdfSafeText(`${formatNumber(it.qtd)} ${it.unidade}`), cQtyCenter, rowTextY, { align: "center" });
+
+        pdf.setFont("helvetica", "normal");
+        pdf.text(pdfSafeText(money(it.valorUnitario)), cUnitRight, rowTextY, { align: "right" });
+
+        pdf.setFont("helvetica", "bold");
+        pdf.text(pdfSafeText(money(it.subtotal)), cSubRight, rowTextY, { align: "right" });
+
+        y += rowH;
+    }
+
+    y += compact ? 2.5 : 3.8;
+
+    // ===== 4. TABELA DETALHADA DE ENCARGOS ANTERIORES ATRIBUÍDOS =====
+    if (encargosAnteriores.length > 0) {
+        const chCols = [48, 23, 19, 25, 22, 25, 24]; // soma = 186mm
+        const chX = [x0];
+        for (let i = 0; i < chCols.length - 1; i++) chX.push(chX[i] + chCols[i]);
+
+        const drawChargesHeader = () => {
+            const titleH = compact ? 5.0 : 5.8;
+            const subH = compact ? 4.8 : 5.6;
+            pdf.setFillColor(153, 27, 27);
+            pdf.rect(x0, y, W, titleH, "F");
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(fsTiny);
+            pdf.setTextColor(255, 255, 255);
+            pdf.text("ENCARGOS DE FATURAS ANTERIORES ATRIBUÍDOS A ESTE BOLETO", x0 + 2.5, y + (compact ? 3.4 : 4.0));
+            y += titleH;
+
+            pdf.setFillColor(254, 226, 226);
+            pdf.setDrawColor(254, 202, 202);
+            pdf.rect(x0, y, W, subH, "FD");
+            pdf.setTextColor(127, 29, 29);
+            pdf.setFontSize(compact ? 5.8 : 6.6);
+            const hy = y + (compact ? 3.3 : 3.8);
+            pdf.text("FATURA / EMISSÃO", chX[0] + 2, hy);
+            pdf.text("VENCIMENTO", chX[1] + chCols[1] / 2, hy, { align: "center" });
+            pdf.text("ATRASO", chX[2] + chCols[2] / 2, hy, { align: "center" });
+            pdf.text("BASE ORIG.", chX[3] + chCols[3] - 2, hy, { align: "right" });
+            pdf.text("MULTA (2%)", chX[4] + chCols[4] - 2, hy, { align: "right" });
+            pdf.text("JUROS (1% A.M.)", chX[5] + chCols[5] - 2, hy, { align: "right" });
+            pdf.text("ENCARGO", chX[6] + chCols[6] - 2, hy, { align: "right" });
+            y += subH;
+        };
+
+        ensurePageSpace(16);
+        drawChargesHeader();
+
+        const chRowH = compact ? 5.0 : 5.8;
+        for (const c of encargosAnteriores) {
+            if (ensurePageSpace(chRowH)) {
+                drawChargesHeader();
+            }
+            pdf.setFillColor(255, 250, 250);
+            pdf.setDrawColor(254, 202, 202);
+            pdf.rect(x0, y, W, chRowH, "FD");
+
+            const ryCh = y + (compact ? 3.4 : 4.0);
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(fsSmall);
+            pdf.setTextColor(51, 65, 85);
+            const fatLabel = pdfSafeText(`Nº ${c.numRecibo}${c.dataVenda ? ` (${formatarDataBR(c.dataVenda)})` : ""}`);
+            pdf.text(fatLabel, chX[0] + 2, ryCh);
+
+            pdf.setFont("helvetica", "normal");
+            pdf.text(c.dataVencimento ? formatarDataBR(c.dataVencimento) : "-", chX[1] + chCols[1] / 2, ryCh, { align: "center" });
+            pdf.text(`${c.diasAtraso} dia(s)`, chX[2] + chCols[2] / 2, ryCh, { align: "center" });
+            pdf.text(pdfSafeText(money(c.valorOriginal)), chX[3] + chCols[3] - 2, ryCh, { align: "right" });
+            pdf.text(pdfSafeText(money(c.multa)), chX[4] + chCols[4] - 2, ryCh, { align: "right" });
+            pdf.text(pdfSafeText(money(c.jurosMora)), chX[5] + chCols[5] - 2, ryCh, { align: "right" });
+
+            pdf.setFont("helvetica", "bold");
+            pdf.setTextColor(185, 28, 28);
+            pdf.text(pdfSafeText(money(c.total)), chX[6] + chCols[6] - 2, ryCh, { align: "right" });
+            y += chRowH;
+        }
+
+        y += compact ? 2.5 : 3.8;
+    }
+
+    // ===== 5. GRID INFERIOR: DECLARAÇÃO + PIX (ESQUERDA) E TOTAIS (DIREITA) =====
+    const gapBot = 4;
+    const notesW = 112;
+    const totalsW = W - notesW - gapBot;
+    const totalsX = x0 + notesW + gapBot;
+
+    const textoEncargosPlain = totalEncargosAnteriores > 0
+        ? ` (incluindo ${money(totalEncargosAnteriores)} de encargos moratórios de ${encargosAnteriores.length === 1 ? "fatura anterior vencida" : `${encargosAnteriores.length} faturas anteriores vencidas`})`
+        : "";
+    const declaracaoPlain = pdfSafeText(
+        isPago
+            ? `Declaramos que recebemos de ${clienteNome} a importância líquida de ${money(valorTotal)} referente aos produtos discriminados neste documento${textoEncargosPlain}, dando plena e rasa quitação.`
+            : (isAtrasada
+                ? `Fatura emitida para ${clienteNome} no valor de ${money(valorTotal)}${textoEncargosPlain}, vencida em ${dataVencBR} (${overdueInfo.diasAtraso} ${overdueInfo.diasAtraso === 1 ? "dia" : "dias"} de atraso). Atualizada com encargos de mora desta fatura, totalizando ${money(valorFinalCobrado)}.`
+                : `Fatura emitida para ${clienteNome} no valor líquido de ${money(valorTotal)} referente aos produtos discriminados neste documento${textoEncargosPlain}, encontrando-se PENDENTE DE PAGAMENTO${dataVencBR ? ` com vencimento em ${dataVencBR}` : " até a presente data"}.`)
+    );
+
+    const lateTermsPlain = !isPago
+        ? pdfSafeText(
+            transferredTarget
+                ? `Encargos transferidos: A multa e os juros por atraso desta fatura foram atribuídos e detalhados no Recibo Nº ${transferredTarget.numRecibo} (${formatarDataBR(transferredTarget.data)}).`
+                : (isAtrasada
+                    ? `Encargos desta fatura (${overdueInfo.diasAtraso}d): Multa moratória de 2,00% (${money(overdueInfo.multa)}) + juros de mora simples de 1,00% a.m. pro rata die (${money(overdueInfo.jurosMora)}), aplicados sobre o valor base (${money(valorBaseParaAtraso)}).`
+                    : `Condições após o vencimento: Sujeito a multa moratória de 2,00% + juros de mora simples de 1,00% ao mês (0,033% ao dia) atribuídos ao cliente na próxima venda ou quitação.`)
+        )
+        : "";
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    const declLines = pdf.splitTextToSize(declaracaoPlain, notesW - 6);
+    const declH = declLines.length * lhSmall + 1.5;
+
+    pdf.setFontSize(fsTiny);
+    const lateLines = lateTermsPlain ? pdf.splitTextToSize(lateTermsPlain, notesW - 10) : [];
+    const lateBoxH = lateLines.length ? (lateLines.length * (lhSmall - 0.2) + (compact ? 3.5 : 4.2)) : 0;
+
+    const hasPix = Boolean(emp.chavePix);
+    const qrSize = compact ? 15.5 : 20.5;
+    const pixInfoW = notesW - 10 - (images.qrDataUrl ? qrSize + 3.5 : 0);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsTiny);
+    const pixKeyLines = hasPix ? pdf.splitTextToSize(pdfSafeText(`Chave: ${emp.chavePix}`), pixInfoW) : [];
+    const pixFavLines = hasPix ? pdf.splitTextToSize(pdfSafeText(`Favorecido: ${favorecidoPixNome} \xB7 Valor: ${money(valorFinalCobrado)}`), pixInfoW) : [];
+    const pixHintLines = hasPix ? pdf.splitTextToSize("Abra o app do seu banco e escaneie o QR Code ao lado com o valor preenchido.", pixInfoW) : [];
+
+    let pixBoxH = 0;
+    if (hasPix) {
+        const pixTextH = (compact ? 4.2 : 4.8) + (pixKeyLines.length * (lhSmall - 0.1)) + (pixFavLines.length * (lhSmall - 0.2)) + (pixHintLines.length * (lhSmall - 0.3)) + 2;
+        const pixQrTotalH = images.qrDataUrl ? (qrSize + (compact ? 4.2 : 4.8)) : 0;
+        pixBoxH = Math.max(pixTextH, pixQrTotalH) + (compact ? 3.0 : 4.0);
+    }
+
+    const leftBoxH = 3 + declH + (lateBoxH ? lateBoxH + 2.2 : 0) + (pixBoxH ? pixBoxH + 2.2 : 0) + 2;
+
+    const totalLinesArr = [
+        { label: totalEncargosAnteriores > 0 ? "Subtotal dos Produtos:" : "Subtotal Bruto:", val: money(subtotalBruto), color: [71, 85, 105] },
+        { label: "Desconto Concedido:", val: desconto > 0 ? `- ${money(desconto)}` : money(0), color: desconto > 0 ? [220, 38, 38] : [100, 116, 139] }
+    ];
+    if (totalEncargosAnteriores > 0) {
+        totalLinesArr.push({ label: "Multa Faturas Anteriores (2%):", val: `+ ${money(totalMultaAnterior)}`, color: [185, 28, 28], fee: true });
+        totalLinesArr.push({ label: "Juros Faturas Anteriores (1% a.m.):", val: `+ ${money(totalJurosAnterior)}`, color: [185, 28, 28], fee: true });
+    }
+    if (isAtrasada) {
+        totalLinesArr.push({
+            label: `Multa Moratória ${totalEncargosAnteriores > 0 ? "(Atual 2%)" : "(2%)"}:`,
+            val: `+ ${money(overdueInfo.multa)}`,
+            color: [185, 28, 28],
+            fee: true
+        });
+        totalLinesArr.push({
+            label: `Juros de Mora ${totalEncargosAnteriores > 0 ? "(Atual " : "("}1% a.m. \xB7 ${overdueInfo.diasAtraso}d):`,
+            val: `+ ${money(overdueInfo.jurosMora)}`,
+            color: [185, 28, 28],
+            fee: true
+        });
+    }
+    const totalsRowStep = compact ? 4.2 : 5.0;
+    const totalsInnerH = 4 + (totalLinesArr.length * totalsRowStep) + (compact ? 7.5 : 9.0);
+    const bottomH = Math.max(leftBoxH, totalsInnerH);
+
+    ensurePageSpace(bottomH + (compact ? 14 : 18));
+
+    // Desenha caixa esquerda (Notas + Pix)
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.3);
+    pdf.roundedRect(x0, y, notesW, bottomH, 2, 2, "FD");
+
+    let ny = y + (compact ? 4.0 : 4.8);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsSmall);
+    pdf.setTextColor(51, 65, 85);
+    pdf.text(declLines, x0 + 3, ny);
+    ny += declH + 1.2;
+
+    if (lateLines.length) {
+        if (isAtrasada) {
+            pdf.setFillColor(254, 242, 242);
+            pdf.setDrawColor(254, 202, 202);
+            pdf.setTextColor(153, 27, 27);
+        } else {
+            pdf.setFillColor(255, 251, 235);
+            pdf.setDrawColor(253, 230, 138);
+            pdf.setTextColor(146, 64, 14);
+        }
+        pdf.roundedRect(x0 + 3, ny, notesW - 6, lateBoxH, 1.5, 1.5, "FD");
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(fsTiny);
+        pdf.text(lateLines, x0 + 5, ny + (compact ? 3.0 : 3.6));
+        ny += lateBoxH + 2.0;
+    }
+
+    if (hasPix) {
+        pdf.setFillColor(236, 253, 245);
+        pdf.setDrawColor(16, 185, 129);
+        pdf.setLineWidth(0.35);
+        pdf.roundedRect(x0 + 3, ny, notesW - 6, pixBoxH, 1.8, 1.8, "FD");
+
+        let px = x0 + 5;
+        const py = ny + (compact ? 1.8 : 2.4);
+
+        if (images.qrDataUrl) {
+            pdf.setFillColor(255, 255, 255);
+            pdf.setDrawColor(167, 243, 208);
+            pdf.roundedRect(px - 0.6, py - 0.6, qrSize + 1.2, qrSize + (compact ? 3.8 : 4.5), 1.2, 1.2, "FD");
+            try {
+                pdf.addImage(images.qrDataUrl, "PNG", px, py, qrSize, qrSize, undefined, "FAST");
+            } catch (_) {}
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(compact ? 5.3 : 6.0);
+            pdf.setTextColor(4, 120, 87);
+            pdf.text(pdfSafeText(`Pagar ${money(valorFinalCobrado)}`), px + qrSize / 2, py + qrSize + (compact ? 2.4 : 3.0), { align: "center" });
+            px += qrSize + 3.5;
+        }
+
+        let pty = py + (compact ? 2.5 : 3.0);
+        pdf.setFillColor(5, 150, 105);
+        pdf.roundedRect(px, pty - (compact ? 2.2 : 2.6), 7.5, compact ? 3.0 : 3.5, 0.9, 0.9, "F");
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(compact ? 5.6 : 6.2);
+        pdf.setTextColor(255, 255, 255);
+        pdf.text("PIX", px + 3.75, pty, { align: "center" });
+
+        pdf.setTextColor(6, 95, 70);
+        pdf.setFontSize(fsSmall);
+        pdf.text("Pagamento via QR Code ou Chave Pix", px + 9, pty);
+
+        pty += compact ? 3.2 : 3.8;
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(fsTiny);
+        pdf.setTextColor(6, 78, 59);
+        pdf.text(pixKeyLines, px, pty);
+        pty += pixKeyLines.length * (lhSmall - 0.1) + 0.5;
+
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(compact ? 5.8 : 6.6);
+        pdf.setTextColor(71, 85, 105);
+        pdf.text(pixFavLines, px, pty);
+        pty += pixFavLines.length * (lhSmall - 0.2) + 0.4;
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(compact ? 5.5 : 6.2);
+        pdf.setTextColor(5, 150, 105);
+        pdf.text(pixHintLines, px, pty);
+    }
+
+    // Desenha caixa direita (Totais)
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.35);
+    pdf.roundedRect(totalsX, y, totalsW, bottomH, 2, 2, "FD");
+
+    const totStartOffset = Math.max(4, (bottomH - totalsInnerH) / 2 + 3.5);
+    let ty = y + totStartOffset;
+    for (const row of totalLinesArr) {
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(row.fee ? fsTiny : fsSmall);
+        pdf.setTextColor(row.fee ? 185 : 71, row.fee ? 28 : 85, row.fee ? 28 : 105);
+        pdf.text(pdfSafeText(row.label), totalsX + 3, ty);
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setTextColor(row.color[0], row.color[1], row.color[2]);
+        pdf.text(pdfSafeText(row.val), totalsX + totalsW - 3, ty, { align: "right" });
+        ty += totalsRowStep;
+    }
+
+    ty += 0.5;
+    pdf.setDrawColor(27, 122, 67);
+    pdf.setLineWidth(0.55);
+    pdf.line(totalsX + 3, ty, totalsX + totalsW - 3, ty);
+
+    ty += compact ? 4.4 : 5.2;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(compact ? 9.5 : 11);
+    if (isAtrasada) pdf.setTextColor(185, 28, 28);
+    else pdf.setTextColor(19, 42, 28);
+    pdf.text(isAtrasada ? "TOTAL ATUALIZADO:" : "TOTAL A PAGAR:", totalsX + 3, ty);
+    pdf.text(pdfSafeText(money(valorFinalCobrado)), totalsX + totalsW - 3, ty, { align: "right" });
+
+    y += bottomH + (compact ? 6.5 : 9.5);
+
+    // ===== 6. ASSINATURAS E RODAPÉ =====
+    const sigBlockW = 68;
+    const sigLeftX = x0 + 10;
+    const sigRightX = xEnd - 10 - sigBlockW;
+
+    pdf.setDrawColor(71, 85, 105);
+    pdf.setLineWidth(0.3);
+    pdf.line(sigLeftX, y, sigLeftX + sigBlockW, y);
+    pdf.line(sigRightX, y, sigRightX + sigBlockW, y);
+
+    y += compact ? 3.2 : 3.8;
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(fsSmall);
+    pdf.setTextColor(15, 23, 42);
+    pdf.text(pdfSafeText(emp.responsavel || emp.nome || DEFAULT_EMPRESA.nome), sigLeftX + sigBlockW / 2, y, { align: "center" });
+    pdf.text(pdfSafeText(clienteNome), sigRightX + sigBlockW / 2, y, { align: "center" });
+
+    y += compact ? 3.0 : 3.6;
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsTiny);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text("Assinatura do Emissor / Responsável", sigLeftX + sigBlockW / 2, y, { align: "center" });
+    pdf.text("Assinatura do Cliente / Recebedor", sigRightX + sigBlockW / 2, y, { align: "center" });
+
+    y += compact ? 3.0 : 4.0;
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.25);
+    pdf.line(x0, y, xEnd, y);
+
+    y += compact ? 3.0 : 3.6;
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(fsTiny);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(pdfSafeText(emp.mensagemRodape || DEFAULT_EMPRESA.mensagemRodape), x0, y);
+    pdf.text(
+        pdfSafeText(`Documento emitido em ${formatarDataBR(getTodayISO())} \xB7 ${emp.nome || DEFAULT_EMPRESA.nome}`),
+        xEnd,
+        y,
+        { align: "right" }
+    );
+
+    return y + 2;
+}
+
 async function generateReceiptPdfFile(sale, mode = "single") {
     await ensurePdfLibsLoaded();
-    const numRecibo = String(sale.id || "").slice(-6).padStart(6, "0");
+    const data = prepareInvoiceRenderData(sale);
     const safeClient = String(sale.cliente || "Cliente")
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-zA-Z0-9_-]+/g, "_")
         .replace(/^_+|_+$/g, "") || "Cliente";
-    const fileName = `Recibo_${numRecibo}_${safeClient}.pdf`;
+    const fileName = `Recibo_${data.numRecibo}_${safeClient}.pdf`;
 
-    let contentHtml = "";
+    const logoDataUrl = await loadImageAsPngDataUrl(data.logoUrl);
+    const qrDataUrl = buildPixQrDataUrlForPdf(data.pixPayload);
+    const images = { logoDataUrl, qrDataUrl };
+
+    const JsPDF = window.jspdf?.jsPDF || window.jsPDF;
+    const pdf = new JsPDF({
+        orientation: "portrait",
+        unit: "mm",
+        format: "a4",
+        compress: true
+    });
+
     if (mode === "double") {
-        contentHtml = `
-            ${buildSingleInvoiceHtml(sale, "1ª Via — Cliente", true)}
-            <div class="inv-cut-divider"><span>✂ Corte Aqui • 2ª Via Controle da Granja</span></div>
-            ${buildSingleInvoiceHtml(sale, "2ª Via — Controle da Granja", true)}
-        `;
-    } else {
-        contentHtml = buildSingleInvoiceHtml(sale, "Via do Cliente", false);
-    }
-
-    const renderPxWidth = 760;
-    const wrapper = document.createElement("div");
-    wrapper.style.cssText = `position:fixed; left:0; top:0; width:${renderPxWidth}px; background:#ffffff; z-index:-9999; pointer-events:none; overflow:visible;`;
-    wrapper.innerHTML = `
-        <style>
-            ${getInvoiceStyles(mode, true)}
-            .pdf-render-sheet {
-                background: #ffffff;
-                width: ${renderPxWidth}px;
-                max-width: ${renderPxWidth}px;
-                margin: 0;
-                padding: 16px 20px;
-                box-sizing: border-box;
+        const endY1 = renderInvoiceVectorPdf(pdf, data, images, "1ª Via — Cliente", 8, true);
+        if (endY1 <= 142) {
+            const cutY = 148;
+            pdf.setDrawColor(148, 163, 184);
+            pdf.setLineWidth(0.35);
+            if (typeof pdf.setLineDashPattern === "function") {
+                pdf.setLineDashPattern([2.5, 2], 0);
             }
-            .pdf-render-sheet .inv-doc-box {
-                min-width: 195px;
+            pdf.line(12, cutY, 198, cutY);
+            if (typeof pdf.setLineDashPattern === "function") {
+                pdf.setLineDashPattern([], 0);
             }
-        </style>
-        <div class="pdf-render-sheet">${contentHtml}</div>
-    `;
-    document.body.appendChild(wrapper);
+            pdf.setFillColor(255, 255, 255);
+            pdf.rect(72, cutY - 2.5, 66, 5, "F");
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(6.5);
+            pdf.setTextColor(100, 116, 139);
+            pdf.text("CORTE AQUI \xB7 2ª VIA CONTROLE DA GRANJA", 105, cutY + 1, { align: "center" });
 
-    try {
-        const imgs = Array.from(wrapper.querySelectorAll("img"));
-        await Promise.all(imgs.map(img => {
-            if (img.complete) return Promise.resolve();
-            return new Promise(res => {
-                img.onload = res;
-                img.onerror = res;
-            });
-        }));
-
-        await new Promise(r => setTimeout(r, 60));
-
-        const targetEl = wrapper.querySelector(".pdf-render-sheet");
-        const targetHeight = targetEl.scrollHeight || targetEl.offsetHeight || 900;
-
-        const canvas = await window.html2canvas(targetEl, {
-            scale: 3,
-            useCORS: true,
-            allowTaint: true,
-            backgroundColor: "#ffffff",
-            width: renderPxWidth,
-            height: targetHeight,
-            windowWidth: renderPxWidth,
-            windowHeight: targetHeight + 100,
-            x: 0,
-            y: 0,
-            scrollX: 0,
-            scrollY: 0
-        });
-
-        const JsPDF = window.jspdf?.jsPDF || window.jsPDF;
-        const pdf = new JsPDF({
-            orientation: "portrait",
-            unit: "mm",
-            format: "a4",
-            compress: true
-        });
-
-        const pageWidth = 210;
-        const pageHeight = 297;
-        const marginX = 12;
-        const marginTop = 12;
-        const maxContentWidth = pageWidth - (marginX * 2); // 186mm
-        const maxContentHeight = pageHeight - (marginTop * 2); // 273mm
-
-        let renderWidth = maxContentWidth;
-        let renderHeight = (canvas.height * renderWidth) / canvas.width;
-
-        if (renderHeight > maxContentHeight) {
-            const scaleFactor = maxContentHeight / renderHeight;
-            renderHeight = maxContentHeight;
-            renderWidth = renderWidth * scaleFactor;
+            renderInvoiceVectorPdf(pdf, data, images, "2ª Via — Controle da Granja", 154, true);
+        } else {
+            pdf.addPage();
+            renderInvoiceVectorPdf(pdf, data, images, "2ª Via — Controle da Granja", 10, true);
         }
-
-        const offsetX = (pageWidth - renderWidth) / 2;
-        const imgData = canvas.toDataURL("image/jpeg", 0.98);
-        pdf.addImage(imgData, "JPEG", offsetX, marginTop, renderWidth, renderHeight);
-
-        const pdfBlob = pdf.output("blob");
-        const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
-        return { pdfBlob, pdfFile, fileName };
-    } finally {
-        wrapper.remove();
+    } else {
+        renderInvoiceVectorPdf(pdf, data, images, "Via do Cliente", 12, false);
     }
+
+    const pdfBlob = pdf.output("blob");
+    const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
+    return { pdfBlob, pdfFile, fileName };
 }
 
 function buildPublicReceiptPdfLink(sale, emp, clienteCad, produtoCad) {
@@ -1685,6 +2636,7 @@ function buildPublicReceiptPdfLink(sale, emp, clienteCad, produtoCad) {
                 id: sale.id,
                 d: sale.data || sale.data_transacao || getTodayISO(),
                 dp: sale.dataPagamento || "",
+                dv: sale.dataVencimento || "",
                 c: sale.cliente || "Consumidor Geral",
                 p: sale.produto || "Ovos / Produto da Granja",
                 q: Number(sale.qtd ?? sale.quantidade) || 1,
@@ -1693,7 +2645,8 @@ function buildPublicReceiptPdfLink(sale, emp, clienteCad, produtoCad) {
                 dc: Number(sale.desconto) || 0,
                 vt: Number(sale.valor ?? sale.valor_total) || 0,
                 st: sale.status || "pago",
-                ob: sale.descricao || ""
+                ob: sale.descricao || "",
+                ea: Array.isArray(sale.encargosAnteriores) && sale.encargosAnteriores.length > 0 ? sale.encargosAnteriores : undefined
             },
             e: {
                 n: emp.nome || DEFAULT_EMPRESA.nome,
@@ -1917,9 +2870,24 @@ export async function autoSendNewSaleReceiptWhatsApp(sale, alertasInsumos = []) 
     const isPago = String(sale.status || "pago").toLowerCase() === "pago";
     const nomeEmpresa = emp.nome || DEFAULT_EMPRESA.nome;
     const rodapeAgradecimento = emp.mensagemRodape || DEFAULT_EMPRESA.mensagemRodape;
+    const encListNew = Array.isArray(sale.encargosAnteriores) ? sale.encargosAnteriores : [];
+    const totalEncNew = Number(encListNew.reduce((acc, c) => acc + (Number(c.total) || 0), 0).toFixed(2));
+    const encNoticeNew = totalEncNew > 0
+        ? `\n📌 *Encargos incluídos:* ${money(totalEncNew)} referente(s) a ${encListNew.length === 1 ? "1 fatura anterior vencida" : `${encListNew.length} faturas anteriores vencidas`} (detalhamento no boleto).`
+        : "";
+    const dueLine = (!isPago && sale.dataVencimento)
+        ? (() => {
+            const valorBase = Math.max(0, (Number(sale.valor) || 0) - totalEncNew);
+            const overdue = calculateOverdueCharges(valorBase, sale.dataVencimento, sale.status);
+            const totalComAtraso = Number(((Number(sale.valor) || 0) + overdue.encargosTotal).toFixed(2));
+            return overdue.isOverdue
+                ? `\n⚠️ *Fatura vencida em ${formatarDataBR(sale.dataVencimento)}* (${overdue.diasAtraso} dia(s) de atraso).\nValor atualizado com multa (2%) e juros (1% a.m.): *${money(totalComAtraso)}*.`
+                : `\n📅 *Vencimento:* ${formatarDataBR(sale.dataVencimento)} _(após vencimento: multa de 2% + juros de 1% a.m.)_`;
+        })()
+        : "";
     const msgVenda = isPago
-        ? `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}*.\n\n${rodapeAgradecimento}`
-        : `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}* (o QR Code Pix para pagamento encontra-se no recibo).\n\n${rodapeAgradecimento}`;
+        ? `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}*.${encNoticeNew}\n\n${rodapeAgradecimento}`
+        : `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}* (o QR Code Pix para pagamento encontra-se no recibo).${encNoticeNew}${dueLine}\n\n${rodapeAgradecimento}`;
 
     toast(`Venda salva! Gerando e enviando recibo em PDF para ${clienteNome}...${alertaStr}`);
 
@@ -2050,7 +3018,29 @@ export async function sendSaleReceiptWhatsApp() {
 
     const nomeEmpresa = emp.nome || DEFAULT_EMPRESA.nome;
     const rodapeAgradecimento = emp.mensagemRodape || DEFAULT_EMPRESA.mensagemRodape;
-    const msgAgradecimento = `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}*.\n\n${rodapeAgradecimento}`;
+    const isPendente = String(sale.status || "").toLowerCase() === "pendente";
+    const parsedMetaMsg = parseSaleItemsMetadata(sale.descricao);
+    const encListMsg = (Array.isArray(sale.encargosAnteriores) && sale.encargosAnteriores.length > 0)
+        ? sale.encargosAnteriores
+        : (parsedMetaMsg.encargosAnteriores || []);
+    const totalEncMsg = Number(encListMsg.reduce((acc, c) => acc + (Number(c.total) || 0), 0).toFixed(2));
+    const encNoticeMsg = totalEncMsg > 0
+        ? `\n\n📌 *Encargos incluídos:* ${money(totalEncMsg)} referente(s) a ${encListMsg.length === 1 ? "1 fatura anterior vencida" : `${encListMsg.length} faturas anteriores vencidas`} (detalhamento completo no boleto).`
+        : "";
+    const transferredMsg = isPendente ? findAssignedOverdueTarget(db.historico, sale.id) : null;
+    const dueNotice = (isPendente && sale.dataVencimento)
+        ? (transferredMsg
+            ? `\n\nℹ️ *Encargos por atraso desta fatura:* atribuídos e detalhados no Recibo Nº ${transferredMsg.numRecibo} (${formatarDataBR(transferredMsg.data)}).`
+            : (() => {
+                const valorBase = Math.max(0, (Number(sale.valor) || 0) - totalEncMsg);
+                const overdue = calculateOverdueCharges(valorBase, sale.dataVencimento, sale.status);
+                const totalComAtraso = Number(((Number(sale.valor) || 0) + overdue.encargosTotal).toFixed(2));
+                return overdue.isOverdue
+                    ? `\n\n⚠️ *Fatura vencida em ${formatarDataBR(sale.dataVencimento)}* (${overdue.diasAtraso} dia(s) de atraso).\nValor atualizado com multa (2%) e juros (1% a.m.): *${money(totalComAtraso)}*.`
+                    : `\n\n📅 *Vencimento:* ${formatarDataBR(sale.dataVencimento)} _(após vencimento: multa de 2% + juros de 1% a.m.)_`;
+            })())
+        : "";
+    const msgAgradecimento = `Olá, *${clienteNome}*! Segue o recibo referente à sua compra na *${nomeEmpresa}*.${encNoticeMsg}${dueNotice}\n\n${rodapeAgradecimento}`;
 
     const hasReadyCache = cachedReceiptPdf && cachedReceiptPdf.saleId === Number(sale.id) && cachedReceiptPdf.mode === mode;
     const isApiOnline = hasReadyCache ? Boolean(cachedReceiptPdf.apiServerReady) : (emp.whatsappApiProvider && emp.whatsappApiProvider !== "proprio");
@@ -2208,6 +3198,7 @@ export async function checkPublicReceiptView() {
             id: data.s.id,
             data: data.s.d,
             dataPagamento: data.s.dp,
+            dataVencimento: data.s.dv || "",
             cliente: data.s.c,
             produto: data.s.p,
             qtd: data.s.q,
@@ -2216,7 +3207,8 @@ export async function checkPublicReceiptView() {
             desconto: data.s.dc,
             valor: data.s.vt,
             status: data.s.st,
-            descricao: data.s.ob
+            descricao: data.s.ob,
+            encargosAnteriores: Array.isArray(data.s.ea) ? data.s.ea : null
         };
 
         if (!state.db.config) state.db.config = {};

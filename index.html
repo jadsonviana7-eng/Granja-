@@ -27,7 +27,6 @@
     <link rel="stylesheet" href="./src/styles/components.css">
     <link rel="stylesheet" href="./src/styles/pages.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
     <script type="importmap">
     {
@@ -1213,11 +1212,11 @@
                     <div class="grid-2">
                         <div class="field">
                             <label>Data</label>
-                            <input type="date" id="saleDate" required>
+                            <input type="date" id="saleDate" required onchange="updateSaleClientOverdueCharges()">
                         </div>
                         <div class="field">
                             <label>Cliente</label>
-                            <select id="saleClient" required></select>
+                            <select id="saleClient" required onchange="updateSaleClientOverdueCharges()"></select>
                         </div>
                     </div>
                     <div class="grid-2">
@@ -1250,6 +1249,17 @@
                             <span id="saleCartCount" class="badge green" style="font-size: 0.65rem; min-height: 20px; padding: 0 8px;">0 itens</span>
                         </div>
                         <div id="saleCartList" class="sale-cart-list"></div>
+                    </div>
+
+                    <div id="saleOverdueChargesBox" style="display: none; margin-top: 12px; background: #fef2f2; border: 1.5px solid #fca5a5; border-radius: 10px; padding: 10px 12px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                            <label style="display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 800; color: #991b1b; font-size: 0.82rem; margin: 0;">
+                                <input type="checkbox" id="saleApplyOverdueCharges" checked onchange="calculateSaleTotal()" style="width: 16px; height: 16px; accent-color: #dc2626; cursor: pointer;">
+                                <span><i class="fas fa-exclamation-triangle"></i> Atribuir Encargos de Faturas Vencidas</span>
+                            </label>
+                            <span id="saleOverdueChargesTotalBadge" class="badge red" style="font-size: 0.72rem; min-height: 22px; padding: 0 8px;">+ R$ 0,00</span>
+                        </div>
+                        <div id="saleOverdueChargesList" style="display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; color: #7f1d1d;"></div>
                     </div>
 
                     <div class="grid-2" style="background: var(--surface-2); padding: 10px; border-radius: 10px; margin-top: 12px; border: 1px solid var(--line);">
@@ -1288,6 +1298,22 @@
                                 <span><i class="fas fa-money-bill-wave"></i> Em Dinheiro</span>
                             </label>
                         </div>
+                    </div>
+                    <div id="saleDueDateWrap" style="display: none; margin-top: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 10px 12px;">
+                        <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                            <div class="field" style="flex: 1; min-width: 170px; margin-bottom: 0;">
+                                <label style="color: #92400e;">Data de Vencimento</label>
+                                <input type="date" id="saleDueDate">
+                            </div>
+                            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                                <button type="button" class="btn secondary" style="padding: 6px 10px; font-size: 0.74rem;" onclick="setSaleDueDateOffset(7, 'sale')">+7 dias</button>
+                                <button type="button" class="btn secondary" style="padding: 6px 10px; font-size: 0.74rem;" onclick="setSaleDueDateOffset(15, 'sale')">+15 dias</button>
+                                <button type="button" class="btn secondary" style="padding: 6px 10px; font-size: 0.74rem;" onclick="setSaleDueDateOffset(30, 'sale')">+30 dias</button>
+                            </div>
+                        </div>
+                        <small style="display: block; color: #92400e; font-size: 0.72rem; margin-top: 6px; font-weight: 600;">
+                            <i class="fas fa-info-circle"></i> Após o vencimento: multa de 2% + juros de mora de 1% ao mês (0,033%/dia) aplicados automaticamente no recibo.
+                        </small>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -2093,6 +2119,14 @@
                         </div>
                     </div>
 
+                    <div id="editOverdueChargesInfo" style="display: none; margin-bottom: 12px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 9px 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                            <strong style="font-size: 0.76rem; color: #991b1b;"><i class="fas fa-file-invoice-dollar"></i> Encargos de Faturas Anteriores Vinculados</strong>
+                            <span id="editOverdueChargesBadge" class="badge red" style="font-size: 0.68rem;">+ R$ 0,00</span>
+                        </div>
+                        <div id="editOverdueChargesList" style="font-size: 0.72rem; color: #7f1d1d; display: flex; flex-direction: column; gap: 3px;"></div>
+                    </div>
+
                     <div class="grid-2">
                         <div class="field">
                             <label>Status de Pagamento</label>
@@ -2104,6 +2138,15 @@
                         <div class="field" id="editPaymentDateField">
                             <label>Data de Pagamento</label>
                             <input type="date" id="editPaymentDate">
+                        </div>
+                        <div class="field" id="editDueDateField" style="display: none;">
+                            <label>Data de Vencimento</label>
+                            <input type="date" id="editDueDate">
+                            <div style="display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px;">
+                                <button type="button" class="btn secondary" style="padding: 4px 8px; font-size: 0.7rem;" onclick="setSaleDueDateOffset(7, 'edit')">+7d</button>
+                                <button type="button" class="btn secondary" style="padding: 4px 8px; font-size: 0.7rem;" onclick="setSaleDueDateOffset(15, 'edit')">+15d</button>
+                                <button type="button" class="btn secondary" style="padding: 4px 8px; font-size: 0.7rem;" onclick="setSaleDueDateOffset(30, 'edit')">+30d</button>
+                            </div>
                         </div>
                     </div>
 

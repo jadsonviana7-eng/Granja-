@@ -177,7 +177,7 @@ export async function loadFromSupabase() {
         db.historico = (resTrans.data || []).map(t => {
             const cliente = (resCli.data || []).find(c => c.id === t.cliente_id);
             const produto = (resProd.data || []).find(p => p.id === t.produto_id);
-            const { obsLimpa, itens } = parseSaleItemsMetadata(t.descricao);
+            const { obsLimpa, itens, dataVencimento, encargosAnteriores } = parseSaleItemsMetadata(t.descricao);
             const isMulti = Array.isArray(itens) && itens.length > 1;
             const resumoProduto = isMulti
                 ? itens.map(it => `${it.qtd}x ${it.nome}`).join(" + ")
@@ -190,6 +190,7 @@ export async function loadFromSupabase() {
                 produto: resumoProduto,
                 unidade: !isMulti && produto ? getProductUnit({ tipoOvo: produto.tipo_ovo }) : (isMulti ? 'itens' : ''),
                 itens: itens || null,
+                encargosAnteriores: encargosAnteriores || null,
                 cliente_id: t.cliente_id,
                 produto_id: t.produto_id,
                 qtd: t.quantidade,
@@ -198,7 +199,8 @@ export async function loadFromSupabase() {
                 valor: Number(t.valor_total) || 0,
                 descricao: obsLimpa,
                 status: t.status || 'pago',
-                dataPagamento: t.data_pagamento || ''
+                dataPagamento: t.data_pagamento || '',
+                dataVencimento: dataVencimento || ''
             });
         });
 
